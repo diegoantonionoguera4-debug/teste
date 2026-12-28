@@ -3,20 +3,23 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Teste 3D React (sem build) — Pote Morango TykaYurt</title>
+<title>Teste 3D React WebGPU — Pote Morango TykaYurt</title>
 <style>
   body{margin:0;font-family:system-ui,sans-serif;background:#FFF8F0;color:#2E2A31;display:grid;place-items:center;min-height:100dvh}
   main{text-align:center;padding:16px}
   canvas{width:min(92vw,560px);height:min(92vw,560px);touch-action:none;cursor:grab}
   p{max-width:34rem;margin:0 auto}
+  .status{display:inline-block;margin:8px auto;padding:6px 14px;border-radius:999px;background:#2E2A31;color:#FFF8F0;font-weight:700;font-size:.9375rem}
 </style>
-<!-- Publicável estático: React via CDN esm.sh, Three.js e foto locais
-     com caminhos relativos. -->
+<!-- Publicável estático: React via CDN esm.sh, Three.js WebGPU via
+     jsDelivr (fallback automático WebGL 2), foto do catálogo. -->
 <script type="importmap">
 {"imports":{
   "react":"https://esm.sh/react@18.3.1",
   "react-dom/client":"https://esm.sh/react-dom@18.3.1/client",
-  "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.min.js"
+  "three":"https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.webgpu.js",
+  "three/webgpu":"https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.webgpu.js",
+  "three/tsl":"https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.tsl.js"
 }}
 </script>
 </head>
@@ -25,7 +28,8 @@
 <script type="module">
 import React from 'react';
 import { createRoot } from 'react-dom/client';
-const { useEffect, useRef } = React;
+const { useEffect, useRef, useState } = React;
+import * as THREE from 'three/webgpu';
 
 // Hook com toda a cena Three.js do pote. O componente Pote3D só monta o
 // canvas e chama este hook; assim a mesma lógica serve no Vite e na demo
@@ -93,14 +97,14 @@ function texturaDoPote(img, corGeleia) {
   return tex;
 }
 
-function usePote3D({ foto, corGeleia = ['#d81f36', '#b80f28', '#8f0a20'], giro = true }) {
+function usePote3D({ foto, corGeleia = ['#d81f36', '#b80f28', '#8f0a20'], giro = true, aoStatus }) {
   const canvasRef = useRef(null);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return undefined;
 
-    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+    const renderer = new THREE.WebGPURenderer({ canvas, antialias: true, alpha: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setSize(560, 560, false);
 
@@ -126,7 +130,7 @@ function usePote3D({ foto, corGeleia = ['#d81f36', '#b80f28', '#8f0a20'], giro =
       if (cancelado) return;
       const corpo = new THREE.Mesh(
         new THREE.CylinderGeometry(1.58, 1.3, 1.95, 96, 1, true),
-        new THREE.MeshPhysicalMaterial({
+        new THREE.MeshPhysicalNodeMaterial({
           map: texturaDoPote(img, corGeleia),
           roughness: 0.32, clearcoat: 0.55, clearcoatRoughness: 0.25,
         }),
@@ -136,13 +140,13 @@ function usePote3D({ foto, corGeleia = ['#d81f36', '#b80f28', '#8f0a20'], giro =
 
       const fundo = new THREE.Mesh(
         new THREE.CircleGeometry(1.3, 96),
-        new THREE.MeshStandardMaterial({ color: corGeleia[1], roughness: 0.5 }),
+        new THREE.MeshStandardNodeMaterial({ color: corGeleia[1], roughness: 0.5 }),
       );
       fundo.rotation.x = Math.PI / 2;
       fundo.position.y = -0.975;
       pote.add(fundo);
 
-      const plastico = new THREE.MeshPhysicalMaterial({
+      const plastico = new THREE.MeshPhysicalNodeMaterial({
         color: 0xffffff, transparent: true, opacity: 0.32, roughness: 0.12,
         clearcoat: 0.8, side: THREE.DoubleSide,
       });
@@ -181,10 +185,25 @@ function usePote3D({ foto, corGeleia = ['#d81f36', '#b80f28', '#8f0a20'], giro =
     canvas.addEventListener('pointercancel', aoSoltar);
 
     const reduzMovimento = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    renderer.setAnimationLoop(() => {
-      if (giro && !arrastando && !reduzMovimento) pote.rotation.y += 0.004;
-      renderer.render(scene, camera);
-    });
+    let quadros = 0;
+    let inicioJanela = performance.now();
+    renderer.init().then(() => {
+      if (cancelado) return;
+      const backend = renderer.backend && renderer.backend.isWebGPUBackend ? 'WebGPU' : 'WebGL (fallback)';
+      if (aoStatus) aoStatus(`${backend} · medindo fps…`);
+      renderer.setAnimationLoop(() => {
+        if (giro && !arrastando && !reduzMovimento) pote.rotation.y += 0.004;
+        renderer.render(scene, camera);
+        quadros += 1;
+        const agora = performance.now();
+        if (agora - inicioJanela >= 1000) {
+          const fps = Math.round((quadros * 1000) / (agora - inicioJanela));
+          if (aoStatus) aoStatus(`${backend} · ~${fps} fps`);
+          quadros = 0;
+          inicioJanela = agora;
+        }
+      });
+    }).catch(() => { if (aoStatus) aoStatus('Erro ao iniciar o renderizador 3D'); });
 
     // Cleanup completo no unmount ou quando foto/cor mudam.
     return () => {
@@ -205,7 +224,7 @@ function usePote3D({ foto, corGeleia = ['#d81f36', '#b80f28', '#8f0a20'], giro =
       });
       renderer.dispose();
     };
-  }, [foto, corGeleia, giro]);
+  }, [foto, corGeleia, giro, aoStatus]);
 
   return canvasRef;
 }
@@ -213,19 +232,23 @@ function usePote3D({ foto, corGeleia = ['#d81f36', '#b80f28', '#8f0a20'], giro =
 
 // Mesmo componente Pote3D.jsx, escrito sem JSX para abrir sem build.
 function Pote3D({ sabor = 'Morango', foto, corGeleia, giro = true }) {
-  const canvasRef = usePote3D({ foto, corGeleia, giro });
-  return React.createElement('canvas', {
-    ref: canvasRef, width: 560, height: 560, role: 'img',
-    'aria-label': `Modelo 3D do pote de ${sabor}. Arraste para girar.`,
-  });
+  const [status, setStatus] = useState('Iniciando WebGPU…');
+  const canvasRef = usePote3D({ foto, corGeleia, giro, aoStatus: setStatus });
+  return React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'status', role: 'status' }, status),
+    React.createElement('br'),
+    React.createElement('canvas', {
+      ref: canvasRef, width: 560, height: 560, role: 'img',
+      'aria-label': `Modelo 3D do pote de ${sabor}. Arraste para girar.`,
+    }));
 }
 
 function App() {
   return React.createElement('main', null,
-    React.createElement('h1', null, 'Pote Morango — teste 3D em React'),
+    React.createElement('h1', null, 'Pote Morango — teste 3D WebGPU em React'),
     React.createElement(Pote3D, { sabor: 'Morango', foto: 'https://tykayurt-catalogo.pages.dev/assets/morango.webp' }),
     React.createElement('p', null,
-      'Arraste para girar. Versão React do teste, sem build. ',
+      'Arraste para girar. WebGPU onde o navegador tem, WebGL automático onde não tem. ',
       'Etiqueta recortada da foto real; verso inferido.'),
   );
 }
