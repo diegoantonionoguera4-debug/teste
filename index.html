@@ -41,7 +41,7 @@ import * as THREE from 'three/webgpu';
 //   corGeleia [clara, média, escura] cores da geleia no fundo do pote
 //   giro      true para giro lento automático (respeita reduced-motion)
 
-function texturaDoPote(img, corGeleia) {
+function texturaDoPote(img, corGeleia, anisotropia = 8) {
   const c = document.createElement('canvas');
   c.width = 2048; c.height = 1024;
   const x = c.getContext('2d');
@@ -93,8 +93,79 @@ function texturaDoPote(img, corGeleia) {
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 8;
+  tex.anisotropy = anisotropia; // máximo do aparelho, etiqueta nítida em ângulo
   return tex;
+}
+
+
+// HDRI procedural: estúdio quente com softboxes, sem baixar arquivo.
+// Vira o ambiente de reflexo da cena (plástico e tampa ganham brilho real).
+function ambienteEstudio() {
+  const c = document.createElement('canvas');
+  c.width = 1024; c.height = 512;
+  const x = c.getContext('2d');
+  const fundo = x.createLinearGradient(0, 0, 0, 512);
+  fundo.addColorStop(0, '#fffdf8');
+  fundo.addColorStop(0.45, '#f7ead0');
+  fundo.addColorStop(0.75, '#d7c3a5');
+  fundo.addColorStop(1, '#8a755a');
+  x.fillStyle = fundo; x.fillRect(0, 0, 1024, 512);
+  const caixa = (cx, cy, w, h, alfa) => {
+    const g = x.createRadialGradient(cx, cy, 8, cx, cy, w);
+    g.addColorStop(0, `rgba(255,255,255,${alfa})`);
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    x.fillStyle = g;
+    x.save(); x.translate(cx, cy); x.scale(1, h / w); x.translate(-cx, -cy);
+    x.beginPath(); x.arc(cx, cy, w, 0, Math.PI * 2); x.fill(); x.restore();
+  };
+  caixa(256, 110, 190, 90, 1);      // softbox principal
+  caixa(768, 140, 140, 80, 0.75);   // preenchimento
+  caixa(512, 60, 300, 60, 0.55);    // luz de teto
+  const tex = new THREE.CanvasTexture(c);
+  tex.mapping = THREE.EquirectangularReflectionMapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+// Superfície da geleia vista através da tampa: redemoinho com brilho.
+function texturaGeleiaTopo(corGeleia, anisotropia = 8) {
+  const c = document.createElement('canvas');
+  c.width = c.height = 1024;
+  const x = c.getContext('2d');
+  const base = x.createRadialGradient(430, 400, 60, 512, 512, 540);
+  base.addColorStop(0, corGeleia[0]);
+  base.addColorStop(0.55, corGeleia[1]);
+  base.addColorStop(1, corGeleia[2]);
+  x.fillStyle = base; x.fillRect(0, 0, 1024, 1024);
+  let semente = 7;
+  const rand = () => (semente = (semente * 1103515245 + 12345) % 2147483648) / 2147483648;
+  for (let i = 0; i < 900; i++) {
+    const a = rand() * Math.PI * 2, r = Math.sqrt(rand()) * 480;
+    const px = 512 + Math.cos(a) * r, py = 512 + Math.sin(a) * r;
+    x.fillStyle = rand() > 0.45 ? 'rgba(255,255,255,0.20)' : 'rgba(60,0,10,0.25)';
+    x.beginPath(); x.arc(px, py, 2 + rand() * 12, 0, Math.PI * 2); x.fill();
+  }
+  x.strokeStyle = 'rgba(255,235,225,0.35)'; x.lineWidth = 26; x.lineCap = 'round';
+  x.beginPath(); x.arc(512, 512, 300, 0.4, 2.4); x.stroke();
+  x.strokeStyle = 'rgba(255,235,225,0.22)'; x.lineWidth = 18;
+  x.beginPath(); x.arc(512, 512, 185, 2.8, 5.2); x.stroke();
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = anisotropia;
+  return tex;
+}
+
+// Sombra de contato suave sob o pote (além da sombra da luz principal).
+function texturaSombraContato() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const x = c.getContext('2d');
+  const g = x.createRadialGradient(128, 128, 10, 128, 128, 126);
+  g.addColorStop(0, 'rgba(46,32,20,0.42)');
+  g.addColorStop(0.55, 'rgba(46,32,20,0.20)');
+  g.addColorStop(1, 'rgba(46,32,20,0)');
+  x.fillStyle = g; x.fillRect(0, 0, 256, 256);
+  return new THREE.CanvasTexture(c);
 }
 
 function usePote3D({ foto, corGeleia = ['#d81f36', '#b80f28', '#8f0a20'], giro = true, aoStatus }) {
@@ -107,19 +178,50 @@ function usePote3D({ foto, corGeleia = ['#d81f36', '#b80f28', '#8f0a20'], giro =
     const renderer = new THREE.WebGPURenderer({ canvas, antialias: true, alpha: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setSize(560, 560, false);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping; // cor de foto, sem estourar o branco
+    renderer.toneMappingExposure = 1.06;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    const anisotropia = renderer.capabilities.getMaxAnisotropy();
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 100);
     camera.position.set(0, 1.1, 7.2);
     camera.lookAt(0, 0.1, 0);
 
-    scene.add(new THREE.HemisphereLight(0xffffff, 0xd7c3a5, 1.15));
-    const key = new THREE.DirectionalLight(0xffffff, 1.6);
+    scene.environment = ambienteEstudio();
+    scene.environmentIntensity = 0.85;
+    scene.add(new THREE.HemisphereLight(0xffffff, 0xd7c3a5, 0.55));
+    const key = new THREE.DirectionalLight(0xffffff, 1.9);
     key.position.set(3, 5, 4);
+    key.castShadow = true;
+    key.shadow.mapSize.set(2048, 2048);
+    key.shadow.camera.left = key.shadow.camera.bottom = -3;
+    key.shadow.camera.right = key.shadow.camera.top = 3;
+    key.shadow.camera.near = 1; key.shadow.camera.far = 14;
+    key.shadow.radius = 6;
+    key.shadow.bias = -0.0004;
     scene.add(key);
     const fill = new THREE.DirectionalLight(0xfff2e0, 0.5);
     fill.position.set(-4, 2, -2);
     scene.add(fill);
+
+    const chao = new THREE.Mesh(
+      new THREE.PlaneGeometry(9, 9),
+      new THREE.ShadowMaterial({ opacity: 0.16 }),
+    );
+    chao.rotation.x = -Math.PI / 2;
+    chao.position.y = -1.005;
+    chao.receiveShadow = true;
+    scene.add(chao);
+    const contato = new THREE.Mesh(
+      new THREE.PlaneGeometry(3.9, 3.9),
+      new THREE.MeshBasicNodeMaterial({ map: texturaSombraContato(), transparent: true, depthWrite: false }),
+    );
+    contato.rotation.x = -Math.PI / 2;
+    contato.position.y = -0.998;
+    scene.add(contato);
 
     const pote = new THREE.Group();
     scene.add(pote);
@@ -128,40 +230,87 @@ function usePote3D({ foto, corGeleia = ['#d81f36', '#b80f28', '#8f0a20'], giro =
     const img = new Image(); img.crossOrigin = 'anonymous';
     img.onload = () => {
       if (cancelado) return;
+      // Perfil fiel de pote de iogurte: base recuada, canto arredondado,
+      // parede cônica, ombro e borda. UV remapeado pela altura para a
+      // etiqueta ficar exatamente onde estava no cilindro.
+      const perfil = [];
+      const ponto = (r, y) => perfil.push(new THREE.Vector2(r, y));
+      ponto(0.92, -0.98); ponto(1.10, -0.98); ponto(1.22, -0.965);
+      ponto(1.285, -0.92); ponto(1.31, -0.84);
+      for (let i = 1; i <= 10; i++) { // parede cônica suave
+        const t = i / 10;
+        ponto(1.31 + (1.515 - 1.31) * t, -0.84 + (0.66 + 0.84) * t);
+      }
+      ponto(1.545, 0.76); ponto(1.565, 0.85); ponto(1.575, 0.92); // ombro
+      ponto(1.615, 0.965); ponto(1.625, 1.005); ponto(1.60, 1.035); // borda
+      const geoCorpo = new THREE.LatheGeometry(perfil, 128);
+      const pos = geoCorpo.attributes.position;
+      const uv = geoCorpo.attributes.uv;
+      for (let i = 0; i < pos.count; i++) {
+        uv.setY(i, THREE.MathUtils.clamp((pos.getY(i) + 0.98) / 1.98, 0, 1));
+      }
       const corpo = new THREE.Mesh(
-        new THREE.CylinderGeometry(1.58, 1.3, 1.95, 96, 1, true),
+        geoCorpo,
         new THREE.MeshPhysicalNodeMaterial({
-          map: texturaDoPote(img, corGeleia),
-          roughness: 0.32, clearcoat: 0.55, clearcoatRoughness: 0.25,
+          map: texturaDoPote(img, corGeleia, anisotropia),
+          roughness: 0.27, clearcoat: 0.85, clearcoatRoughness: 0.18,
+          specularIntensity: 0.9, envMapIntensity: 0.9,
         }),
       );
       corpo.rotation.y = Math.PI;
+      corpo.castShadow = true;
       pote.add(corpo);
 
       const fundo = new THREE.Mesh(
-        new THREE.CircleGeometry(1.3, 96),
+        new THREE.CircleGeometry(1.12, 96),
         new THREE.MeshStandardNodeMaterial({ color: corGeleia[1], roughness: 0.5 }),
       );
       fundo.rotation.x = Math.PI / 2;
-      fundo.position.y = -0.975;
+      fundo.position.y = -0.978;
       pote.add(fundo);
 
+      // Geleia visível sob a tampa transparente, com brilho úmido.
+      const geleiaTopo = new THREE.Mesh(
+        new THREE.CircleGeometry(1.52, 128),
+        new THREE.MeshPhysicalNodeMaterial({
+          map: texturaGeleiaTopo(corGeleia, anisotropia),
+          roughness: 0.16, clearcoat: 1, clearcoatRoughness: 0.08,
+          envMapIntensity: 1.1,
+        }),
+      );
+      geleiaTopo.rotation.x = -Math.PI / 2;
+      geleiaTopo.position.y = 0.905;
+      pote.add(geleiaTopo);
+      const paredeInterna = new THREE.Mesh(
+        new THREE.CylinderGeometry(1.52, 1.47, 0.16, 128, 1, true),
+        new THREE.MeshStandardNodeMaterial({ color: corGeleia[1], roughness: 0.3, side: THREE.BackSide }),
+      );
+      paredeInterna.position.y = 0.83;
+      pote.add(paredeInterna);
+
+      // Tampa de plástico transparente de verdade: transmissão, índice de
+      // refração do PET (1.49) e espessura, em perfil torneado com saia,
+      // nervuras e topo levemente abaulado.
       const plastico = new THREE.MeshPhysicalNodeMaterial({
-        color: 0xffffff, transparent: true, opacity: 0.32, roughness: 0.12,
-        clearcoat: 0.8, side: THREE.DoubleSide,
+        color: 0xffffff, transmission: 0.92, thickness: 0.07, ior: 1.49,
+        roughness: 0.07, clearcoat: 1, clearcoatRoughness: 0.06,
+        transparent: true, opacity: 0.96, envMapIntensity: 1.25,
+        specularIntensity: 1.1, side: THREE.DoubleSide, depthWrite: false,
       });
-      const tampa = new THREE.Mesh(
-        new THREE.CylinderGeometry(1.66, 1.64, 0.22, 96, 1, true), plastico);
-      tampa.position.y = 1.08;
+      const perfilTampa = [];
+      const pt = (r, y) => perfilTampa.push(new THREE.Vector2(r, y));
+      pt(1.665, 0.90); pt(1.675, 0.96); pt(1.66, 1.005); // saia com nervura
+      pt(1.675, 1.045); pt(1.66, 1.085); pt(1.63, 1.125);
+      pt(1.55, 1.165); pt(1.38, 1.195); pt(1.05, 1.215);
+      pt(0.60, 1.228); pt(0.0, 1.232); // topo abaulado até o centro
+      const tampa = new THREE.Mesh(new THREE.LatheGeometry(perfilTampa, 128), plastico);
+      tampa.renderOrder = 2; // desenha depois da geleia para refratar por cima
       pote.add(tampa);
-      const topo = new THREE.Mesh(new THREE.CircleGeometry(1.66, 96), plastico);
-      topo.rotation.x = -Math.PI / 2;
-      topo.position.y = 1.19;
-      pote.add(topo);
-      for (const [raio, y] of [[1.66, 1.19], [1.67, 1.02], [1.6, 0.94]]) {
-        const aro = new THREE.Mesh(new THREE.TorusGeometry(raio, 0.035, 16, 96), plastico);
+      for (const [raio, y] of [[1.672, 0.965], [1.672, 1.045]]) {
+        const aro = new THREE.Mesh(new THREE.TorusGeometry(raio, 0.022, 16, 128), plastico);
         aro.rotation.x = Math.PI / 2;
         aro.position.y = y;
+        aro.renderOrder = 2;
         pote.add(aro);
       }
     };
