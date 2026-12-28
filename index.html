@@ -3,47 +3,78 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Teste 3D React WebGPU — Pote Morango TykaYurt</title>
+<title>Teste 3D PlayCanvas — Pote Morango TykaYurt</title>
 <style>
   body{margin:0;font-family:system-ui,sans-serif;background:#FFF8F0;color:#2E2A31;display:grid;place-items:center;min-height:100dvh}
   main{text-align:center;padding:16px}
-  canvas{width:min(92vw,560px);height:min(92vw,560px);touch-action:none;cursor:grab}
+  canvas{display:block;width:min(92vw,560px);height:min(92vw,560px);margin:0 auto;touch-action:none;cursor:grab}
+  canvas:active{cursor:grabbing}
   p{max-width:34rem;margin:0 auto}
   .status{display:inline-block;margin:8px auto;padding:6px 14px;border-radius:999px;background:#2E2A31;color:#FFF8F0;font-weight:700;font-size:.9375rem}
 </style>
-<!-- Publicável estático: React via CDN esm.sh, Three.js WebGPU via
-     jsDelivr (fallback automático WebGL 2), foto do catálogo. -->
+<!-- PlayCanvas 2.25.0 via jsDelivr. WebGPU preferido, com fallback
+     automático para WebGL 2 pelo createGraphicsDevice. -->
 <script type="importmap">
 {"imports":{
-  "react":"https://esm.sh/react@18.3.1",
-  "react-dom/client":"https://esm.sh/react-dom@18.3.1/client",
-  "three":"https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.webgpu.js",
-  "three/webgpu":"https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.webgpu.js",
-  "three/tsl":"https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.tsl.js"
+  "playcanvas":"https://cdn.jsdelivr.net/npm/playcanvas@2.25.0/build/playcanvas.min.mjs"
 }}
 </script>
 </head>
 <body>
-<div id="root"></div>
+<main>
+  <h1>Pote Morango — teste 3D PlayCanvas</h1>
+  <div class="status" id="status" role="status">Iniciando PlayCanvas…</div>
+  <canvas id="application" width="560" height="560" role="img"
+    aria-label="Modelo 3D do pote de Morango. Arraste para girar."></canvas>
+  <p>Arraste para girar. WebGPU onde o navegador tem, WebGL automático onde não tem.
+     Etiqueta recortada da foto real; verso inferido.</p>
+</main>
+
 <script type="module">
-import React from 'react';
-import { createRoot } from 'react-dom/client';
-const { useEffect, useRef, useState } = React;
-import * as THREE from 'three/webgpu';
+import {
+  ADDRESS_CLAMP_TO_EDGE,
+  ADDRESS_REPEAT,
+  AppBase,
+  AppOptions,
+  BLEND_NORMAL,
+  CameraComponentSystem,
+  Color,
+  CULLFACE_NONE,
+  DEVICETYPE_WEBGPU,
+  EnvLighting,
+  Entity,
+  FILTER_LINEAR,
+  FILTER_LINEAR_MIPMAP_LINEAR,
+  FILLMODE_NONE,
+  LightComponentSystem,
+  Mesh,
+  MeshInstance,
+  PIXELFORMAT_SRGBA8,
+  RenderComponentSystem,
+  RESOLUTION_AUTO,
+  StandardMaterial,
+  TEXTUREPROJECTION_EQUIRECT,
+  Texture,
+  TONEMAP_ACES,
+  calculateNormals,
+  createGraphicsDevice
+} from 'playcanvas';
 
-// Hook com toda a cena Three.js do pote. O componente Pote3D só monta o
-// canvas e chama este hook; assim a mesma lógica serve no Vite e na demo
-// sem build (demo.html).
-//
-// Props aceitas (via objeto):
-//   foto      URL da foto real do pote (a etiqueta é recortada dela,
-//             sem redesenhar texto — regra do produto original)
-//   corGeleia [clara, média, escura] cores da geleia no fundo do pote
-//   giro      true para giro lento automático (respeita reduced-motion)
+const statusEl = document.getElementById('status');
+const canvas = document.getElementById('application');
+const corGeleia = ['#d81f36', '#b80f28', '#8f0a20'];
+const reduzMovimento = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-function texturaDoPote(img, corGeleia, anisotropia = 8) {
+function definirStatus(texto) {
+  statusEl.textContent = texto;
+}
+
+// Textura do corpo: creme, geleia na parte inferior e a etiqueta recortada
+// diretamente da foto real, sem redesenhar nenhum texto.
+function canvasDoPote(img) {
   const c = document.createElement('canvas');
-  c.width = 2048; c.height = 1024;
+  c.width = 2048;
+  c.height = 1024;
   const x = c.getContext('2d');
 
   const creme = x.createLinearGradient(0, 0, 0, 1024);
@@ -75,10 +106,11 @@ function texturaDoPote(img, corGeleia, anisotropia = 8) {
     const py = 580 + rand() * 444;
     const r = 2 + rand() * 9;
     x.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.28)' : 'rgba(0,0,0,0.28)';
-    x.beginPath(); x.arc(px, py, r, 0, Math.PI * 2); x.fill();
+    x.beginPath();
+    x.arc(px, py, r, 0, Math.PI * 2);
+    x.fill();
   }
 
-  // Etiqueta: recorte circular direto da foto real.
   const cx = img.naturalWidth * 0.502;
   const cy = img.naturalHeight * 0.575;
   const r = img.naturalWidth * 0.208;
@@ -87,48 +119,17 @@ function texturaDoPote(img, corGeleia, anisotropia = 8) {
   x.beginPath();
   x.arc(1024, 512, destinoR, 0, Math.PI * 2);
   x.clip();
-  x.drawImage(img, cx - r, cy - r, r * 2, r * 2,
-    1024 - destinoR, 512 - destinoR, destinoR * 2, destinoR * 2);
+  x.drawImage(
+    img,
+    cx - r, cy - r, r * 2, r * 2,
+    1024 - destinoR, 512 - destinoR, destinoR * 2, destinoR * 2
+  );
   x.restore();
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = anisotropia; // máximo do aparelho, etiqueta nítida em ângulo
-  return tex;
+  return c;
 }
 
-
-// HDRI procedural: estúdio quente com softboxes, sem baixar arquivo.
-// Vira o ambiente de reflexo da cena (plástico e tampa ganham brilho real).
-function ambienteEstudio() {
-  const c = document.createElement('canvas');
-  c.width = 1024; c.height = 512;
-  const x = c.getContext('2d');
-  const fundo = x.createLinearGradient(0, 0, 0, 512);
-  fundo.addColorStop(0, '#fffdf8');
-  fundo.addColorStop(0.45, '#f7ead0');
-  fundo.addColorStop(0.75, '#d7c3a5');
-  fundo.addColorStop(1, '#8a755a');
-  x.fillStyle = fundo; x.fillRect(0, 0, 1024, 512);
-  const caixa = (cx, cy, w, h, alfa) => {
-    const g = x.createRadialGradient(cx, cy, 8, cx, cy, w);
-    g.addColorStop(0, `rgba(255,255,255,${alfa})`);
-    g.addColorStop(1, 'rgba(255,255,255,0)');
-    x.fillStyle = g;
-    x.save(); x.translate(cx, cy); x.scale(1, h / w); x.translate(-cx, -cy);
-    x.beginPath(); x.arc(cx, cy, w, 0, Math.PI * 2); x.fill(); x.restore();
-  };
-  caixa(256, 110, 190, 90, 1);      // softbox principal
-  caixa(768, 140, 140, 80, 0.75);   // preenchimento
-  caixa(512, 60, 300, 60, 0.55);    // luz de teto
-  const tex = new THREE.CanvasTexture(c);
-  tex.mapping = THREE.EquirectangularReflectionMapping;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-// Superfície da geleia vista através da tampa: redemoinho com brilho.
-function texturaGeleiaTopo(corGeleia, anisotropia = 8) {
+// Superfície úmida da geleia vista através da tampa.
+function canvasGeleiaTopo() {
   const c = document.createElement('canvas');
   c.width = c.height = 1024;
   const x = c.getContext('2d');
@@ -136,27 +137,36 @@ function texturaGeleiaTopo(corGeleia, anisotropia = 8) {
   base.addColorStop(0, corGeleia[0]);
   base.addColorStop(0.55, corGeleia[1]);
   base.addColorStop(1, corGeleia[2]);
-  x.fillStyle = base; x.fillRect(0, 0, 1024, 1024);
+  x.fillStyle = base;
+  x.fillRect(0, 0, 1024, 1024);
+
   let semente = 7;
   const rand = () => (semente = (semente * 1103515245 + 12345) % 2147483648) / 2147483648;
   for (let i = 0; i < 900; i++) {
-    const a = rand() * Math.PI * 2, r = Math.sqrt(rand()) * 480;
-    const px = 512 + Math.cos(a) * r, py = 512 + Math.sin(a) * r;
+    const a = rand() * Math.PI * 2;
+    const r = Math.sqrt(rand()) * 480;
+    const px = 512 + Math.cos(a) * r;
+    const py = 512 + Math.sin(a) * r;
     x.fillStyle = rand() > 0.45 ? 'rgba(255,255,255,0.20)' : 'rgba(60,0,10,0.25)';
-    x.beginPath(); x.arc(px, py, 2 + rand() * 12, 0, Math.PI * 2); x.fill();
+    x.beginPath();
+    x.arc(px, py, 2 + rand() * 12, 0, Math.PI * 2);
+    x.fill();
   }
-  x.strokeStyle = 'rgba(255,235,225,0.35)'; x.lineWidth = 26; x.lineCap = 'round';
-  x.beginPath(); x.arc(512, 512, 300, 0.4, 2.4); x.stroke();
-  x.strokeStyle = 'rgba(255,235,225,0.22)'; x.lineWidth = 18;
-  x.beginPath(); x.arc(512, 512, 185, 2.8, 5.2); x.stroke();
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = anisotropia;
-  return tex;
+  x.strokeStyle = 'rgba(255,235,225,0.35)';
+  x.lineWidth = 26;
+  x.lineCap = 'round';
+  x.beginPath();
+  x.arc(512, 512, 300, 0.4, 2.4);
+  x.stroke();
+  x.strokeStyle = 'rgba(255,235,225,0.22)';
+  x.lineWidth = 18;
+  x.beginPath();
+  x.arc(512, 512, 185, 2.8, 5.2);
+  x.stroke();
+  return c;
 }
 
-// Sombra de contato suave sob o pote (além da sombra da luz principal).
-function texturaSombraContato() {
+function canvasSombraContato() {
   const c = document.createElement('canvas');
   c.width = c.height = 256;
   const x = c.getContext('2d');
@@ -164,245 +174,434 @@ function texturaSombraContato() {
   g.addColorStop(0, 'rgba(46,32,20,0.42)');
   g.addColorStop(0.55, 'rgba(46,32,20,0.20)');
   g.addColorStop(1, 'rgba(46,32,20,0)');
-  x.fillStyle = g; x.fillRect(0, 0, 256, 256);
-  return new THREE.CanvasTexture(c);
+  x.fillStyle = g;
+  x.fillRect(0, 0, 256, 256);
+  return c;
 }
 
-function usePote3D({ foto, corGeleia = ['#d81f36', '#b80f28', '#8f0a20'], giro = true, aoStatus }) {
-  const canvasRef = useRef(null);
+// Estúdio quente procedural para reflexos e luz ambiente.
+function canvasAmbienteEstudio() {
+  const c = document.createElement('canvas');
+  c.width = 1024;
+  c.height = 512;
+  const x = c.getContext('2d');
+  const fundo = x.createLinearGradient(0, 0, 0, 512);
+  fundo.addColorStop(0, '#fffdf8');
+  fundo.addColorStop(0.45, '#f7ead0');
+  fundo.addColorStop(0.75, '#d7c3a5');
+  fundo.addColorStop(1, '#8a755a');
+  x.fillStyle = fundo;
+  x.fillRect(0, 0, 1024, 512);
 
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return undefined;
-
-    const renderer = new THREE.WebGPURenderer({ canvas, antialias: true, alpha: true });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    renderer.setSize(560, 560, false);
-    renderer.toneMapping = THREE.ACESFilmicToneMapping; // cor de foto, sem estourar o branco
-    renderer.toneMappingExposure = 1.06;
-    renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    const anisotropia = renderer.capabilities.getMaxAnisotropy();
-
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 100);
-    camera.position.set(0, 1.1, 7.2);
-    camera.lookAt(0, 0.1, 0);
-
-    scene.environment = ambienteEstudio();
-    scene.environmentIntensity = 0.85;
-    scene.add(new THREE.HemisphereLight(0xffffff, 0xd7c3a5, 0.55));
-    const key = new THREE.DirectionalLight(0xffffff, 1.9);
-    key.position.set(3, 5, 4);
-    key.castShadow = true;
-    key.shadow.mapSize.set(2048, 2048);
-    key.shadow.camera.left = key.shadow.camera.bottom = -3;
-    key.shadow.camera.right = key.shadow.camera.top = 3;
-    key.shadow.camera.near = 1; key.shadow.camera.far = 14;
-    key.shadow.radius = 6;
-    key.shadow.bias = -0.0004;
-    scene.add(key);
-    const fill = new THREE.DirectionalLight(0xfff2e0, 0.5);
-    fill.position.set(-4, 2, -2);
-    scene.add(fill);
-
-    const chao = new THREE.Mesh(
-      new THREE.PlaneGeometry(9, 9),
-      new THREE.ShadowMaterial({ opacity: 0.16 }),
-    );
-    chao.rotation.x = -Math.PI / 2;
-    chao.position.y = -1.005;
-    chao.receiveShadow = true;
-    scene.add(chao);
-    const contato = new THREE.Mesh(
-      new THREE.PlaneGeometry(3.9, 3.9),
-      new THREE.MeshBasicNodeMaterial({ map: texturaSombraContato(), transparent: true, depthWrite: false }),
-    );
-    contato.rotation.x = -Math.PI / 2;
-    contato.position.y = -0.998;
-    scene.add(contato);
-
-    const pote = new THREE.Group();
-    scene.add(pote);
-
-    let cancelado = false;
-    const img = new Image(); img.crossOrigin = 'anonymous';
-    img.onload = () => {
-      if (cancelado) return;
-      // Perfil fiel de pote de iogurte: base recuada, canto arredondado,
-      // parede cônica, ombro e borda. UV remapeado pela altura para a
-      // etiqueta ficar exatamente onde estava no cilindro.
-      const perfil = [];
-      const ponto = (r, y) => perfil.push(new THREE.Vector2(r, y));
-      ponto(0.92, -0.98); ponto(1.10, -0.98); ponto(1.22, -0.965);
-      ponto(1.285, -0.92); ponto(1.31, -0.84);
-      for (let i = 1; i <= 10; i++) { // parede cônica suave
-        const t = i / 10;
-        ponto(1.31 + (1.515 - 1.31) * t, -0.84 + (0.66 + 0.84) * t);
-      }
-      ponto(1.545, 0.76); ponto(1.565, 0.85); ponto(1.575, 0.92); // ombro
-      ponto(1.615, 0.965); ponto(1.625, 1.005); ponto(1.60, 1.035); // borda
-      const geoCorpo = new THREE.LatheGeometry(perfil, 128);
-      const pos = geoCorpo.attributes.position;
-      const uv = geoCorpo.attributes.uv;
-      for (let i = 0; i < pos.count; i++) {
-        uv.setY(i, THREE.MathUtils.clamp((pos.getY(i) + 0.98) / 1.98, 0, 1));
-      }
-      const corpo = new THREE.Mesh(
-        geoCorpo,
-        new THREE.MeshPhysicalNodeMaterial({
-          map: texturaDoPote(img, corGeleia, anisotropia),
-          roughness: 0.27, clearcoat: 0.85, clearcoatRoughness: 0.18,
-          specularIntensity: 0.9, envMapIntensity: 0.9,
-        }),
-      );
-      corpo.rotation.y = Math.PI;
-      corpo.castShadow = true;
-      pote.add(corpo);
-
-      const fundo = new THREE.Mesh(
-        new THREE.CircleGeometry(1.12, 96),
-        new THREE.MeshStandardNodeMaterial({ color: corGeleia[1], roughness: 0.5 }),
-      );
-      fundo.rotation.x = Math.PI / 2;
-      fundo.position.y = -0.978;
-      pote.add(fundo);
-
-      // Geleia visível sob a tampa transparente, com brilho úmido.
-      const geleiaTopo = new THREE.Mesh(
-        new THREE.CircleGeometry(1.52, 128),
-        new THREE.MeshPhysicalNodeMaterial({
-          map: texturaGeleiaTopo(corGeleia, anisotropia),
-          roughness: 0.16, clearcoat: 1, clearcoatRoughness: 0.08,
-          envMapIntensity: 1.1,
-        }),
-      );
-      geleiaTopo.rotation.x = -Math.PI / 2;
-      geleiaTopo.position.y = 0.905;
-      pote.add(geleiaTopo);
-      const paredeInterna = new THREE.Mesh(
-        new THREE.CylinderGeometry(1.52, 1.47, 0.16, 128, 1, true),
-        new THREE.MeshStandardNodeMaterial({ color: corGeleia[1], roughness: 0.3, side: THREE.BackSide }),
-      );
-      paredeInterna.position.y = 0.83;
-      pote.add(paredeInterna);
-
-      // Tampa de plástico transparente de verdade: transmissão, índice de
-      // refração do PET (1.49) e espessura, em perfil torneado com saia,
-      // nervuras e topo levemente abaulado.
-      const plastico = new THREE.MeshPhysicalNodeMaterial({
-        color: 0xffffff, transmission: 0.92, thickness: 0.07, ior: 1.49,
-        roughness: 0.07, clearcoat: 1, clearcoatRoughness: 0.06,
-        transparent: true, opacity: 0.96, envMapIntensity: 1.25,
-        specularIntensity: 1.1, side: THREE.DoubleSide, depthWrite: false,
-      });
-      const perfilTampa = [];
-      const pt = (r, y) => perfilTampa.push(new THREE.Vector2(r, y));
-      pt(1.665, 0.90); pt(1.675, 0.96); pt(1.66, 1.005); // saia com nervura
-      pt(1.675, 1.045); pt(1.66, 1.085); pt(1.63, 1.125);
-      pt(1.55, 1.165); pt(1.38, 1.195); pt(1.05, 1.215);
-      pt(0.60, 1.228); pt(0.0, 1.232); // topo abaulado até o centro
-      const tampa = new THREE.Mesh(new THREE.LatheGeometry(perfilTampa, 128), plastico);
-      tampa.renderOrder = 2; // desenha depois da geleia para refratar por cima
-      pote.add(tampa);
-      for (const [raio, y] of [[1.672, 0.965], [1.672, 1.045]]) {
-        const aro = new THREE.Mesh(new THREE.TorusGeometry(raio, 0.022, 16, 128), plastico);
-        aro.rotation.x = Math.PI / 2;
-        aro.position.y = y;
-        aro.renderOrder = 2;
-        pote.add(aro);
-      }
-    };
-    img.src = foto;
-
-    let arrastando = false;
-    let ultimoX = 0;
-    const aoPressionar = (e) => {
-      arrastando = true; ultimoX = e.clientX;
-      canvas.setPointerCapture(e.pointerId);
-    };
-    const aoMover = (e) => {
-      if (!arrastando) return;
-      pote.rotation.y += (e.clientX - ultimoX) * 0.005;
-      ultimoX = e.clientX;
-    };
-    const aoSoltar = () => { arrastando = false; };
-    canvas.addEventListener('pointerdown', aoPressionar);
-    canvas.addEventListener('pointermove', aoMover);
-    canvas.addEventListener('pointerup', aoSoltar);
-    canvas.addEventListener('pointercancel', aoSoltar);
-
-    const reduzMovimento = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    let quadros = 0;
-    let inicioJanela = performance.now();
-    renderer.init().then(() => {
-      if (cancelado) return;
-      const backend = renderer.backend && renderer.backend.isWebGPUBackend ? 'WebGPU' : 'WebGL (fallback)';
-      if (aoStatus) aoStatus(`${backend} · medindo fps…`);
-      renderer.setAnimationLoop(() => {
-        if (giro && !arrastando && !reduzMovimento) pote.rotation.y += 0.004;
-        renderer.render(scene, camera);
-        quadros += 1;
-        const agora = performance.now();
-        if (agora - inicioJanela >= 1000) {
-          const fps = Math.round((quadros * 1000) / (agora - inicioJanela));
-          if (aoStatus) aoStatus(`${backend} · ~${fps} fps`);
-          quadros = 0;
-          inicioJanela = agora;
-        }
-      });
-    }).catch(() => { if (aoStatus) aoStatus('Erro ao iniciar o renderizador 3D'); });
-
-    // Cleanup completo no unmount ou quando foto/cor mudam.
-    return () => {
-      cancelado = true;
-      renderer.setAnimationLoop(null);
-      canvas.removeEventListener('pointerdown', aoPressionar);
-      canvas.removeEventListener('pointermove', aoMover);
-      canvas.removeEventListener('pointerup', aoSoltar);
-      canvas.removeEventListener('pointercancel', aoSoltar);
-      scene.traverse((obj) => {
-        if (obj.geometry) obj.geometry.dispose();
-        if (obj.material) {
-          for (const mat of [].concat(obj.material)) {
-            if (mat.map) mat.map.dispose();
-            mat.dispose();
-          }
-        }
-      });
-      renderer.dispose();
-    };
-  }, [foto, corGeleia, giro, aoStatus]);
-
-  return canvasRef;
+  const caixa = (cx, cy, w, h, alfa) => {
+    const g = x.createRadialGradient(cx, cy, 8, cx, cy, w);
+    g.addColorStop(0, `rgba(255,255,255,${alfa})`);
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    x.fillStyle = g;
+    x.save();
+    x.translate(cx, cy);
+    x.scale(1, h / w);
+    x.translate(-cx, -cy);
+    x.beginPath();
+    x.arc(cx, cy, w, 0, Math.PI * 2);
+    x.fill();
+    x.restore();
+  };
+  caixa(256, 110, 190, 90, 1);
+  caixa(768, 140, 140, 80, 0.75);
+  caixa(512, 60, 300, 60, 0.55);
+  return c;
 }
 
-
-// Mesmo componente Pote3D.jsx, escrito sem JSX para abrir sem build.
-function Pote3D({ sabor = 'Morango', foto, corGeleia, giro = true }) {
-  const [status, setStatus] = useState('Iniciando WebGPU…');
-  const canvasRef = usePote3D({ foto, corGeleia, giro, aoStatus: setStatus });
-  return React.createElement(React.Fragment, null,
-    React.createElement('div', { className: 'status', role: 'status' }, status),
-    React.createElement('br'),
-    React.createElement('canvas', {
-      ref: canvasRef, width: 560, height: 560, role: 'img',
-      'aria-label': `Modelo 3D do pote de ${sabor}. Arraste para girar.`,
-    }));
+function criarTextura(device, fonte, { repetirU = false } = {}) {
+  const textura = new Texture(device, {
+    name: 'textura-procedural',
+    width: fonte.width,
+    height: fonte.height,
+    format: PIXELFORMAT_SRGBA8,
+    mipmaps: true,
+    minFilter: FILTER_LINEAR_MIPMAP_LINEAR,
+    magFilter: FILTER_LINEAR,
+    addressU: repetirU ? ADDRESS_REPEAT : ADDRESS_CLAMP_TO_EDGE,
+    addressV: ADDRESS_CLAMP_TO_EDGE,
+    anisotropy: device.maxAnisotropy || 1
+  });
+  textura.setSource(fonte);
+  return textura;
 }
 
-function App() {
-  return React.createElement('main', null,
-    React.createElement('h1', null, 'Pote Morango — teste 3D WebGPU em React'),
-    React.createElement(Pote3D, { sabor: 'Morango', foto: './morango.webp' }),
-    React.createElement('p', null,
-      'Arraste para girar. WebGPU onde o navegador tem, WebGL automático onde não tem. ',
-      'Etiqueta recortada da foto real; verso inferido.'),
+function criarMesh(device, positions, uvs, indices) {
+  const mesh = new Mesh(device);
+  mesh.setPositions(positions);
+  mesh.setNormals(calculateNormals(positions, indices));
+  mesh.setUvs(0, uvs);
+  mesh.setIndices(indices);
+  mesh.update();
+  return mesh;
+}
+
+// Torneia um perfil [raio, y] ao redor do eixo Y. A etiqueta fica no centro
+// da textura (u=0,5) voltada para a câmera (+Z); a costura fica atrás.
+function meshTorneado(device, perfil, segmentos = 128, { inverter = false } = {}) {
+  const positions = [];
+  const uvs = [];
+  const indices = [];
+  const yMin = Math.min(...perfil.map((p) => p[1]));
+  const yMax = Math.max(...perfil.map((p) => p[1]));
+  const altura = Math.max(yMax - yMin, 0.0001);
+
+  for (let linha = 0; linha < perfil.length; linha++) {
+    const [raio, y] = perfil[linha];
+    for (let coluna = 0; coluna <= segmentos; coluna++) {
+      const angulo = (coluna / segmentos) * Math.PI * 2;
+      positions.push(Math.sin(angulo) * raio, y, Math.cos(angulo) * raio);
+      // PlayCanvas usa origem da textura no topo: v=0 é o topo do canvas.
+      uvs.push(0.5 + coluna / segmentos, 1 - (y - yMin) / altura);
+    }
+  }
+
+  const colunas = segmentos + 1;
+  for (let linha = 0; linha < perfil.length - 1; linha++) {
+    for (let coluna = 0; coluna < segmentos; coluna++) {
+      const a = linha * colunas + coluna;
+      const b = a + 1;
+      const c = a + colunas;
+      const d = c + 1;
+      if (inverter) indices.push(a, c, b, b, c, d);
+      else indices.push(a, b, c, b, d, c);
+    }
+  }
+  return criarMesh(device, positions, uvs, indices);
+}
+
+function meshDisco(device, raio, y, segmentos = 128, paraCima = true) {
+  const positions = [0, y, 0];
+  const uvs = [0.5, 0.5];
+  const indices = [];
+  for (let i = 0; i <= segmentos; i++) {
+    const angulo = (i / segmentos) * Math.PI * 2;
+    const px = Math.sin(angulo) * raio;
+    const pz = Math.cos(angulo) * raio;
+    positions.push(px, y, pz);
+    uvs.push(0.5 + px / (raio * 2), 0.5 + pz / (raio * 2));
+  }
+  for (let i = 0; i < segmentos; i++) {
+    const atual = i + 1;
+    const proximo = i + 2;
+    if (paraCima) indices.push(0, atual, proximo);
+    else indices.push(0, proximo, atual);
+  }
+  return criarMesh(device, positions, uvs, indices);
+}
+
+function meshPlanoHorizontal(device, largura, profundidade, y) {
+  const hw = largura / 2;
+  const hd = profundidade / 2;
+  const positions = [
+    -hw, y, -hd,
+     hw, y, -hd,
+     hw, y,  hd,
+    -hw, y,  hd
+  ];
+  const uvs = [0, 0, 1, 0, 1, 1, 0, 1];
+  const indices = [0, 2, 1, 0, 3, 2];
+  return criarMesh(device, positions, uvs, indices);
+}
+
+function meshAro(device, raio, tubo, y) {
+  const perfil = [];
+  const passos = 20;
+  for (let i = 0; i <= passos; i++) {
+    const a = (i / passos) * Math.PI * 2;
+    perfil.push([raio + Math.cos(a) * tubo, y + Math.sin(a) * tubo]);
+  }
+  return meshTorneado(device, perfil, 128);
+}
+
+function materialPadrao(opcoes = {}) {
+  const material = new StandardMaterial();
+  material.useMetalness = true;
+  material.metalness = 0;
+  material.gloss = 0.65;
+  material.reflectivity = 0.65;
+  Object.assign(material, opcoes);
+  material.update();
+  return material;
+}
+
+function adicionarMesh(pai, nome, mesh, material, { castShadows = false, receiveShadows = false } = {}) {
+  const entidade = new Entity(nome);
+  entidade.addComponent('render', {
+    meshInstances: [new MeshInstance(mesh, material)],
+    castShadows,
+    receiveShadows
+  });
+  pai.addChild(entidade);
+  return entidade;
+}
+
+async function iniciar() {
+  const device = await createGraphicsDevice(canvas, {
+    deviceTypes: [DEVICETYPE_WEBGPU],
+    antialias: true,
+    alpha: false
+  });
+  device.maxPixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+
+  const options = new AppOptions();
+  options.graphicsDevice = device;
+  options.componentSystems = [
+    RenderComponentSystem,
+    CameraComponentSystem,
+    LightComponentSystem
+  ];
+
+  const app = new AppBase(canvas);
+  app.init(options);
+  app.setCanvasFillMode(FILLMODE_NONE);
+  app.setCanvasResolution(RESOLUTION_AUTO);
+  app.resizeCanvas(canvas.clientWidth, canvas.clientHeight);
+
+  const tecnologia = device.deviceType === DEVICETYPE_WEBGPU ? 'WebGPU' : 'WebGL (fallback)';
+  definirStatus(`${tecnologia} · medindo fps…`);
+
+  app.scene.ambientLight = new Color(0.42, 0.38, 0.32);
+  app.scene.exposure = 1.06;
+
+  // Ambiente de estúdio: se a geração do atlas falhar em algum aparelho,
+  // as luzes diretas abaixo continuam sustentando a cena.
+  try {
+    const fonteAmbiente = canvasAmbienteEstudio();
+    const texturaAmbiente = new Texture(device, {
+      name: 'ambiente-estudio',
+      width: fonteAmbiente.width,
+      height: fonteAmbiente.height,
+      format: PIXELFORMAT_SRGBA8,
+      projection: TEXTUREPROJECTION_EQUIRECT,
+      mipmaps: true,
+      minFilter: FILTER_LINEAR_MIPMAP_LINEAR,
+      magFilter: FILTER_LINEAR,
+      addressU: ADDRESS_REPEAT,
+      addressV: ADDRESS_CLAMP_TO_EDGE
+    });
+    texturaAmbiente.setSource(fonteAmbiente);
+    const fonteIluminacao = EnvLighting.generateLightingSource(texturaAmbiente);
+    app.scene.envAtlas = EnvLighting.generateAtlas(fonteIluminacao);
+    fonteIluminacao.destroy();
+    texturaAmbiente.destroy();
+    app.scene.skyboxIntensity = 0.85;
+  } catch (erro) {
+    console.warn('Ambiente procedural indisponível; seguindo só com luzes.', erro);
+  }
+
+  const camera = new Entity('camera');
+  camera.addComponent('camera', {
+    clearColor: new Color(1, 0.973, 0.941),
+    fov: 38,
+    nearClip: 0.1,
+    farClip: 100,
+    toneMapping: TONEMAP_ACES
+  });
+  camera.setPosition(0, 1.1, 7.2);
+  camera.lookAt(0, 0.1, 0);
+  app.root.addChild(camera);
+
+  const luzPrincipal = new Entity('luz-principal');
+  luzPrincipal.addComponent('light', {
+    type: 'directional',
+    color: new Color(1, 0.98, 0.94),
+    intensity: 2.1,
+    castShadows: true,
+    shadowResolution: 2048,
+    shadowDistance: 14,
+    shadowBias: 0.18,
+    normalOffsetBias: 0.035
+  });
+  luzPrincipal.setPosition(3, 5, 4);
+  luzPrincipal.lookAt(0, 0, 0);
+  app.root.addChild(luzPrincipal);
+
+  const luzPreenchimento = new Entity('luz-preenchimento');
+  luzPreenchimento.addComponent('light', {
+    type: 'directional',
+    color: new Color(1, 0.95, 0.88),
+    intensity: 0.55,
+    castShadows: false
+  });
+  luzPreenchimento.setPosition(-4, 2, -2);
+  luzPreenchimento.lookAt(0, 0.2, 0);
+  app.root.addChild(luzPreenchimento);
+
+  const materialChao = materialPadrao({
+    diffuse: new Color(1, 0.973, 0.941),
+    gloss: 0.12,
+    reflectivity: 0.15
+  });
+  adicionarMesh(
+    app.root,
+    'chao',
+    meshPlanoHorizontal(device, 9, 9, -1.005),
+    materialChao,
+    { receiveShadows: true }
   );
+
+  const texturaSombra = criarTextura(device, canvasSombraContato());
+  const materialSombra = materialPadrao({
+    diffuse: new Color(1, 1, 1),
+    diffuseMap: texturaSombra,
+    opacityMap: texturaSombra,
+    opacity: 1,
+    blendType: BLEND_NORMAL,
+    depthWrite: false,
+    gloss: 0,
+    reflectivity: 0
+  });
+  adicionarMesh(
+    app.root,
+    'sombra-contato',
+    meshPlanoHorizontal(device, 3.9, 3.9, -0.998),
+    materialSombra
+  );
+
+  const pote = new Entity('pote');
+  app.root.addChild(pote);
+
+  const img = new Image();
+  img.decoding = 'async';
+  img.src = './morango.webp';
+  await img.decode();
+
+  const texturaCorpo = criarTextura(device, canvasDoPote(img), { repetirU: true });
+  const materialCorpo = materialPadrao({
+    diffuse: new Color(1, 1, 1),
+    diffuseMap: texturaCorpo,
+    gloss: 0.73,
+    clearCoat: 0.85,
+    clearCoatGloss: 0.82,
+    reflectivity: 0.9
+  });
+
+  // Mesmo perfil fiel da versão Three.js: base recuada, canto arredondado,
+  // parede cônica, ombro e borda.
+  const perfilCorpo = [
+    [0.92, -0.98], [1.10, -0.98], [1.22, -0.965],
+    [1.285, -0.92], [1.31, -0.84]
+  ];
+  for (let i = 1; i <= 10; i++) {
+    const t = i / 10;
+    perfilCorpo.push([1.31 + (1.515 - 1.31) * t, -0.84 + (0.66 + 0.84) * t]);
+  }
+  perfilCorpo.push(
+    [1.545, 0.76], [1.565, 0.85], [1.575, 0.92],
+    [1.615, 0.965], [1.625, 1.005], [1.60, 1.035]
+  );
+  adicionarMesh(
+    pote,
+    'corpo',
+    meshTorneado(device, perfilCorpo, 128),
+    materialCorpo,
+    { castShadows: true, receiveShadows: true }
+  );
+
+  const materialFundo = materialPadrao({
+    diffuse: new Color(0.72, 0.06, 0.16),
+    gloss: 0.5
+  });
+  adicionarMesh(pote, 'fundo', meshDisco(device, 1.12, -0.978, 96, false), materialFundo);
+
+  const texturaGeleia = criarTextura(device, canvasGeleiaTopo());
+  const materialGeleia = materialPadrao({
+    diffuse: new Color(1, 1, 1),
+    diffuseMap: texturaGeleia,
+    gloss: 0.84,
+    clearCoat: 1,
+    clearCoatGloss: 0.92,
+    reflectivity: 1
+  });
+  adicionarMesh(pote, 'geleia-topo', meshDisco(device, 1.52, 0.905, 128, true), materialGeleia);
+
+  const materialParedeInterna = materialPadrao({
+    diffuse: new Color(0.72, 0.06, 0.16),
+    gloss: 0.7,
+    cull: CULLFACE_NONE
+  });
+  adicionarMesh(
+    pote,
+    'parede-interna',
+    meshTorneado(device, [[1.47, 0.75], [1.52, 0.905]], 128, { inverter: true }),
+    materialParedeInterna
+  );
+
+  // Tampa transparente clássica, sem transmissão pesada: a geleia continua
+  // visível e o brilho vem do clearcoat e das luzes de estúdio.
+  const materialTampa = materialPadrao({
+    diffuse: new Color(1, 1, 1),
+    opacity: 0.20,
+    blendType: BLEND_NORMAL,
+    depthWrite: false,
+    cull: CULLFACE_NONE,
+    gloss: 0.93,
+    clearCoat: 1,
+    clearCoatGloss: 0.94,
+    reflectivity: 1.15,
+    refraction: 0.28,
+    refractionIndex: 1 / 1.49
+  });
+  const perfilTampa = [
+    [1.665, 0.90], [1.675, 0.96], [1.66, 1.005],
+    [1.675, 1.045], [1.66, 1.085], [1.63, 1.125],
+    [1.55, 1.165], [1.38, 1.195], [1.05, 1.215],
+    [0.60, 1.228], [0.0, 1.232]
+  ];
+  adicionarMesh(pote, 'tampa', meshTorneado(device, perfilTampa, 128), materialTampa);
+  adicionarMesh(pote, 'aro-tampa-1', meshAro(device, 1.672, 0.022, 0.965), materialTampa);
+  adicionarMesh(pote, 'aro-tampa-2', meshAro(device, 1.672, 0.022, 1.045), materialTampa);
+
+  let arrastando = false;
+  let ultimoX = 0;
+  let rotacaoY = 0;
+
+  canvas.addEventListener('pointerdown', (evento) => {
+    arrastando = true;
+    ultimoX = evento.clientX;
+    canvas.setPointerCapture(evento.pointerId);
+  });
+  canvas.addEventListener('pointermove', (evento) => {
+    if (!arrastando) return;
+    rotacaoY += (evento.clientX - ultimoX) * 0.32;
+    ultimoX = evento.clientX;
+  });
+  const soltar = () => { arrastando = false; };
+  canvas.addEventListener('pointerup', soltar);
+  canvas.addEventListener('pointercancel', soltar);
+
+  window.addEventListener('resize', () => {
+    app.resizeCanvas(canvas.clientWidth, canvas.clientHeight);
+  });
+
+  let quadros = 0;
+  let tempoJanela = 0;
+  app.on('update', (dt) => {
+    if (!arrastando && !reduzMovimento) rotacaoY += dt * 14;
+    pote.setLocalEulerAngles(0, rotacaoY, 0);
+
+    quadros += 1;
+    tempoJanela += dt;
+    if (tempoJanela >= 1) {
+      const fps = Math.round(quadros / tempoJanela);
+      definirStatus(`${tecnologia} · ~${fps} fps`);
+      quadros = 0;
+      tempoJanela = 0;
+    }
+  });
+
+  app.start();
 }
 
-createRoot(document.getElementById('root')).render(React.createElement(App));
+iniciar().catch((erro) => {
+  console.error(erro);
+  definirStatus('Erro ao iniciar o PlayCanvas');
+});
 </script>
 </body>
 </html>
