@@ -125,7 +125,7 @@ function usePote3D({ foto, corGeleia = ['#d81f36', '#b80f28', '#8f0a20'], giro =
     scene.add(pote);
 
     let cancelado = false;
-    const img = new Image();
+    const img = new Image(); img.crossOrigin = 'anonymous';
     img.onload = () => {
       if (cancelado) return;
       const corpo = new THREE.Mesh(
@@ -246,7 +246,7 @@ function Pote3D({ sabor = 'Morango', foto, corGeleia, giro = true }) {
 function App() {
   return React.createElement('main', null,
     React.createElement('h1', null, 'Pote Morango — teste 3D WebGPU em React'),
-    React.createElement(Pote3D, { sabor: 'Morango', foto: 'https://tykayurt-catalogo.pages.dev/assets/morango.webp' }),
+    React.createElement(Pote3D, { sabor: 'Morango', foto: './morango.webp' }),
     React.createElement('p', null,
       'Arraste para girar. WebGPU onde o navegador tem, WebGL automático onde não tem. ',
       'Etiqueta recortada da foto real; verso inferido.'),
