@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Teste 3D React (sem build) — Pote Morango TykaYurt</title>
+<style>
+  body{margin:0;font-family:system-ui,sans-serif;background:#FFF8F0;color:#2E2A31;display:grid;place-items:center;min-height:100dvh}
+  main{text-align:center;padding:16px}
+  canvas{width:min(92vw,560px);height:min(92vw,560px);touch-action:none;cursor:grab}
+  p{max-width:34rem;margin:0 auto}
+</style>
+<!-- Publicável estático: React via CDN esm.sh, Three.js e foto locais
+     com caminhos relativos. -->
+<script type="importmap">
+{"imports":{
+  "react":"https://esm.sh/react@18.3.1",
+  "react-dom/client":"https://esm.sh/react-dom@18.3.1/client",
+  "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.min.js"
+}}
+</script>
+</head>
+<body>
+<div id="root"></div>
+<script type="module">
+import React from 'react';
+import { createRoot } from 'react-dom/client';
+const { useEffect, useRef } = React;
+
+// Hook com toda a cena Three.js do pote. O componente Pote3D só monta o
+// canvas e chama este hook; assim a mesma lógica serve no Vite e na demo
+// sem build (demo.html).
+//
+// Props aceitas (via objeto):
+//   foto      URL da foto real do pote (a etiqueta é recortada dela,
+//             sem redesenhar texto — regra do produto original)
+//   corGeleia [clara, média, escura] cores da geleia no fundo do pote
+//   giro      true para giro lento automático (respeita reduced-motion)
+
+function texturaDoPote(img, corGeleia) {
+  const c = document.createElement('canvas');
+  c.width = 2048; c.height = 1024;
+  const x = c.getContext('2d');
+
+  const creme = x.createLinearGradient(0, 0, 0, 1024);
+  creme.addColorStop(0, '#fdf6e3');
+  creme.addColorStop(0.55, '#f7ead0');
+  creme.addColorStop(1, '#f3e2c2');
+  x.fillStyle = creme;
+  x.fillRect(0, 0, 2048, 1024);
+
+  x.beginPath();
+  x.moveTo(0, 1024);
+  for (let px = 0; px <= 2048; px += 16) {
+    const onda = 560 + Math.sin(px / 140) * 34 + Math.sin(px / 47) * 16;
+    x.lineTo(px, onda);
+  }
+  x.lineTo(2048, 1024);
+  x.closePath();
+  const geleia = x.createLinearGradient(0, 520, 0, 1024);
+  geleia.addColorStop(0, corGeleia[0]);
+  geleia.addColorStop(0.5, corGeleia[1]);
+  geleia.addColorStop(1, corGeleia[2]);
+  x.fillStyle = geleia;
+  x.fill();
+
+  let semente = 42;
+  const rand = () => (semente = (semente * 1103515245 + 12345) % 2147483648) / 2147483648;
+  for (let i = 0; i < 2600; i++) {
+    const px = rand() * 2048;
+    const py = 580 + rand() * 444;
+    const r = 2 + rand() * 9;
+    x.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.28)' : 'rgba(0,0,0,0.28)';
+    x.beginPath(); x.arc(px, py, r, 0, Math.PI * 2); x.fill();
+  }
+
+  // Etiqueta: recorte circular direto da foto real.
+  const cx = img.naturalWidth * 0.502;
+  const cy = img.naturalHeight * 0.575;
+  const r = img.naturalWidth * 0.208;
+  const destinoR = 300;
+  x.save();
+  x.beginPath();
+  x.arc(1024, 512, destinoR, 0, Math.PI * 2);
+  x.clip();
+  x.drawImage(img, cx - r, cy - r, r * 2, r * 2,
+    1024 - destinoR, 512 - destinoR, destinoR * 2, destinoR * 2);
+  x.restore();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  return tex;
+}
+
+function usePote3D({ foto, corGeleia = ['#d81f36', '#b80f28', '#8f0a20'], giro = true }) {
+  const canvasRef = useRef(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return undefined;
+
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(560, 560, false);
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 100);
+    camera.position.set(0, 1.1, 7.2);
+    camera.lookAt(0, 0.1, 0);
+
+    scene.add(new THREE.HemisphereLight(0xffffff, 0xd7c3a5, 1.15));
+    const key = new THREE.DirectionalLight(0xffffff, 1.6);
+    key.position.set(3, 5, 4);
+    scene.add(key);
+    const fill = new THREE.DirectionalLight(0xfff2e0, 0.5);
+    fill.position.set(-4, 2, -2);
+    scene.add(fill);
+
+    const pote = new THREE.Group();
+    scene.add(pote);
+
+    let cancelado = false;
+    const img = new Image();
+    img.onload = () => {
+      if (cancelado) return;
+      const corpo = new THREE.Mesh(
+        new THREE.CylinderGeometry(1.58, 1.3, 1.95, 96, 1, true),
+        new THREE.MeshPhysicalMaterial({
+          map: texturaDoPote(img, corGeleia),
+          roughness: 0.32, clearcoat: 0.55, clearcoatRoughness: 0.25,
+        }),
+      );
+      corpo.rotation.y = Math.PI;
+      pote.add(corpo);
+
+      const fundo = new THREE.Mesh(
+        new THREE.CircleGeometry(1.3, 96),
+        new THREE.MeshStandardMaterial({ color: corGeleia[1], roughness: 0.5 }),
+      );
+      fundo.rotation.x = Math.PI / 2;
+      fundo.position.y = -0.975;
+      pote.add(fundo);
+
+      const plastico = new THREE.MeshPhysicalMaterial({
+        color: 0xffffff, transparent: true, opacity: 0.32, roughness: 0.12,
+        clearcoat: 0.8, side: THREE.DoubleSide,
+      });
+      const tampa = new THREE.Mesh(
+        new THREE.CylinderGeometry(1.66, 1.64, 0.22, 96, 1, true), plastico);
+      tampa.position.y = 1.08;
+      pote.add(tampa);
+      const topo = new THREE.Mesh(new THREE.CircleGeometry(1.66, 96), plastico);
+      topo.rotation.x = -Math.PI / 2;
+      topo.position.y = 1.19;
+      pote.add(topo);
+      for (const [raio, y] of [[1.66, 1.19], [1.67, 1.02], [1.6, 0.94]]) {
+        const aro = new THREE.Mesh(new THREE.TorusGeometry(raio, 0.035, 16, 96), plastico);
+        aro.rotation.x = Math.PI / 2;
+        aro.position.y = y;
+        pote.add(aro);
+      }
+    };
+    img.src = foto;
+
+    let arrastando = false;
+    let ultimoX = 0;
+    const aoPressionar = (e) => {
+      arrastando = true; ultimoX = e.clientX;
+      canvas.setPointerCapture(e.pointerId);
+    };
+    const aoMover = (e) => {
+      if (!arrastando) return;
+      pote.rotation.y += (e.clientX - ultimoX) * 0.005;
+      ultimoX = e.clientX;
+    };
+    const aoSoltar = () => { arrastando = false; };
+    canvas.addEventListener('pointerdown', aoPressionar);
+    canvas.addEventListener('pointermove', aoMover);
+    canvas.addEventListener('pointerup', aoSoltar);
+    canvas.addEventListener('pointercancel', aoSoltar);
+
+    const reduzMovimento = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    renderer.setAnimationLoop(() => {
+      if (giro && !arrastando && !reduzMovimento) pote.rotation.y += 0.004;
+      renderer.render(scene, camera);
+    });
+
+    // Cleanup completo no unmount ou quando foto/cor mudam.
+    return () => {
+      cancelado = true;
+      renderer.setAnimationLoop(null);
+      canvas.removeEventListener('pointerdown', aoPressionar);
+      canvas.removeEventListener('pointermove', aoMover);
+      canvas.removeEventListener('pointerup', aoSoltar);
+      canvas.removeEventListener('pointercancel', aoSoltar);
+      scene.traverse((obj) => {
+        if (obj.geometry) obj.geometry.dispose();
+        if (obj.material) {
+          for (const mat of [].concat(obj.material)) {
+            if (mat.map) mat.map.dispose();
+            mat.dispose();
+          }
+        }
+      });
+      renderer.dispose();
+    };
+  }, [foto, corGeleia, giro]);
+
+  return canvasRef;
+}
+
+
+// Mesmo componente Pote3D.jsx, escrito sem JSX para abrir sem build.
+function Pote3D({ sabor = 'Morango', foto, corGeleia, giro = true }) {
+  const canvasRef = usePote3D({ foto, corGeleia, giro });
+  return React.createElement('canvas', {
+    ref: canvasRef, width: 560, height: 560, role: 'img',
+    'aria-label': `Modelo 3D do pote de ${sabor}. Arraste para girar.`,
+  });
+}
+
+function App() {
+  return React.createElement('main', null,
+    React.createElement('h1', null, 'Pote Morango — teste 3D em React'),
+    React.createElement(Pote3D, { sabor: 'Morango', foto: 'https://tykayurt-catalogo.pages.dev/assets/morango.webp' }),
+    React.createElement('p', null,
+      'Arraste para girar. Versão React do teste, sem build. ',
+      'Etiqueta recortada da foto real; verso inferido.'),
+  );
+}
+
+createRoot(document.getElementById('root')).render(React.createElement(App));
+</script>
+</body>
+</html>
