@@ -49,6 +49,9 @@ footer .preco{color:var(--vermelho);font-weight:700;font-size:1.15rem}
 footer .dica{color:#6b6259;font-size:.9rem;margin-top:4px}
 input[type=range]{width:min(80vw,380px);accent-color:var(--vermelho);height:44px}
 @media (max-width:560px){.rotulo{font-size:.82rem}.camada{width:min(72vw,500px)}#geleia{width:min(64vw,440px)}#iogurte{width:min(66vw,460px)}}
+.exata{display:none;height:100%;max-width:100%;object-fit:contain;margin:0 auto;border-radius:18px}
+body[data-sabor="abacaxi"] .exata{display:block}
+body[data-sabor="abacaxi"] .camada,body[data-sabor="abacaxi"] .rotulo,body[data-sabor="abacaxi"] input[type=range]{display:none}
 @media (prefers-reduced-motion:reduce){main{height:100dvh}}
 </style>
 </head>
@@ -67,6 +70,7 @@ input[type=range]{width:min(80vw,380px);accent-color:var(--vermelho);height:44px
   </header>
 
   <div class="cena" id="cena" title="Toque para separar ou montar">
+    <img class="exata" src="assets/abacaxi-camadas-exata.webp" alt="Pote TykaYurt de Abacaxi aberto em camadas: tampa, iogurte, geleia de abacaxi com pedaços e pote com a etiqueta colada">
     <div class="camada" id="pote"><img id="pote-img" src="assets/morango-3d.webp" alt="Pote TykaYurt de Morango com a etiqueta colada"></div>
     <div class="camada disco" id="geleia" aria-hidden="true"></div>
     <div class="camada disco" id="iogurte" aria-hidden="true"></div>
@@ -109,6 +113,7 @@ document.querySelectorAll('.sabores button').forEach(b=>b.addEventListener('clic
   document.querySelectorAll('.sabores button').forEach(x=>x.setAttribute('aria-pressed','false'));
   b.setAttribute('aria-pressed','true');
   const s=b.dataset.sabor;
+  document.body.dataset.sabor=s;
   document.getElementById('pote-img').src=`assets/${s}-3d.webp`;
   document.getElementById('pote-img').alt=`Pote TykaYurt de ${b.dataset.nome} com a etiqueta colada`;
   document.getElementById('tampa-img').src=`assets/${s}-tampa.webp`;
