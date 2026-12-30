@@ -88,8 +88,9 @@ section a{pointer-events:auto}
 .legenda .preco{color:var(--vermelho);font-weight:700;font-size:1.15rem;margin-top:8px}
 .legenda .preco small{color:#6b6259;font-weight:600;font-size:.85rem}
 
-.final .legenda{padding:22px 26px}
-.final h2{font-size:2.3rem}
+.final{justify-content:flex-end;padding-bottom:calc(18px + env(safe-area-inset-bottom))}
+.final .legenda{padding:16px 22px;max-width:min(92vw,400px)}
+.final h2{font-size:2rem}
 .ctas{display:flex;flex-direction:column;gap:12px;margin-top:18px;width:100%}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:54px;
   border-radius:999px;font-weight:700;font-size:1.05rem;text-decoration:none;padding:14px 28px;
@@ -212,7 +213,7 @@ function desenhar(s){
     rot=Math.sin(frac*Math.PI*2)*7 + (s-1)*4;       // giro leve acumulando
     escala=1-Math.sin(frac*Math.PI)*0.06;
   } else { y=0; rot=12; }
-  if(s>4){ const t=suave(clamp(s-4,0,1)); escala=1-0.14*t; y*=1-t; rot*=1-t; }
+  if(s>4){ const t=suave(clamp(s-4,0,1)); escala=1-0.30*t; y=y*(1-t)-13*t; rot*=1-t; }
   wrap.style.transform=`translate(-50%,-50%) translateY(${y}vh) rotate(${rot}deg) scale(${escala})`;
   sombra.style.opacity=clamp(1-Math.abs(y)/60,0.15,1);
 
@@ -236,6 +237,7 @@ function desenhar(s){
   // pedestal + giro contínuo no pouso
   const pouso=suave(clamp((s-4.35)/0.65,0,1));
   pedestal.style.opacity=pouso;
+  pedestal.style.transform=`translate(-50%,-38%) translateY(${-13*pouso}vh) scale(${1-0.18*pouso})`;
   giro.classList.toggle('girando', pouso>0.7 && !reduzido);
 
   pontos.forEach((p,i)=>p.classList.toggle('ativo', i===Math.round(s)));
