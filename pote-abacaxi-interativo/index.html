@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#f7ead9">
+<title>TykaYurt — Pote de Abacaxi Interativo</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Lobster&display=swap" rel="stylesheet">
+<style>
+:root{--cream:#fff8f0;--kraft:#d7c3a5;--ink:#2e2a31;--red:#e63946;--amber:#e8890c}
+*{box-sizing:border-box}html,body{margin:0;min-height:100%;font-family:"DM Sans",sans-serif;color:var(--ink)}
+body{background:radial-gradient(ellipse at 50% 38%,#fffdf8 0,#f7ead9 46%,#ecd9bd 100%);overflow-x:hidden}
+.shell{max-width:1440px;margin:auto;min-height:100vh;padding:26px clamp(18px,4vw,64px) 34px;display:flex;flex-direction:column}
+header{display:flex;align-items:center;justify-content:space-between;gap:16px;border-bottom:1px solid #2e2a3122;padding-bottom:18px}
+.brand{font-family:Lobster,cursive;font-size:clamp(25px,3vw,38px)}
+.eyebrow{font-size:10px;letter-spacing:.24em;text-transform:uppercase;color:#8a6d4f}
+.status{font-size:11px;border:1px solid #2e2a3133;border-radius:99px;padding:9px 13px;color:#6b5540}
+main{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(280px,.6fr);gap:clamp(20px,4vw,64px);align-items:center;flex:1;padding:30px 0}
+.stage{position:relative;min-height:580px;height:min(72vh,780px);border:1px solid #2e2a311c;border-radius:28px;background:linear-gradient(160deg,#ffffffa8,#ffffff38);box-shadow:0 30px 80px #8a6d4f2e;overflow:hidden}
+#scene{position:absolute;inset:0;touch-action:none}#scene canvas{display:block;width:100%;height:100%}
+.stage-hint{position:absolute;left:22px;bottom:18px;color:#8a6d4faa;font-size:11px;letter-spacing:.08em;pointer-events:none}
+.side{max-width:420px}
+h1{font-family:Lobster,cursive;font-size:clamp(38px,5vw,66px);font-weight:400;line-height:1.02;margin:12px 0 16px}
+.side p{color:#5d4c3a;line-height:1.7;font-size:14px;margin:0 0 28px}
+.control-card{border:1px solid #2e2a3126;background:#ffffff8c;border-radius:20px;padding:22px}
+.control-top{display:flex;justify-content:space-between;align-items:center;margin-bottom:18px}
+.control-top strong{font-size:12px;letter-spacing:.12em;text-transform:uppercase}
+#state{font-size:11px;color:var(--amber);font-weight:700}
+input[type=range]{width:100%;appearance:none;height:4px;border-radius:8px;background:linear-gradient(90deg,#e8c39a,#e8890c);outline:none;cursor:ew-resize}
+input[type=range]::-webkit-slider-thumb{appearance:none;width:22px;height:22px;border-radius:50%;background:#fff8f0;border:4px solid #e8890c;box-shadow:0 2px 14px #8a6d4f55}
+input[type=range]::-moz-range-thumb{width:15px;height:15px;border-radius:50%;background:#fff8f0;border:4px solid #e8890c}
+.range-labels{display:flex;justify-content:space-between;color:#8a6d4f;font-size:10px;letter-spacing:.12em;text-transform:uppercase;margin-top:13px}
+.actions{display:flex;gap:10px;margin-top:20px}
+button{flex:1;border:1px solid #2e2a3133;background:#ffffff90;color:var(--ink);border-radius:12px;padding:12px 10px;font:600 12px "DM Sans";cursor:pointer;transition:.2s}
+button.primary{background:#e8890c;border-color:#e8890c;color:#fff}button:hover{transform:translateY(-2px);filter:brightness(1.05)}
+.note{font-size:11px!important;color:#8a6d4f!important;margin:18px 0 0!important}
+footer{display:flex;justify-content:space-between;gap:14px;color:#8a6d4f;font-size:10px;letter-spacing:.08em;border-top:1px solid #2e2a3122;padding-top:16px}
+@media(max-width:850px){main{grid-template-columns:1fr;padding:20px 0;gap:22px}.stage{height:56vh;min-height:400px}.side{max-width:none}h1{font-size:44px}}
+@media(max-width:480px){.stage{height:50vh;min-height:350px;border-radius:18px}.status{display:none}.control-card{padding:17px}}
+</style>
+</head>
+<body>
+<div class="shell">
+<header>
+  <div><div class="brand">TykaYurt</div><div class="eyebrow">iogurte artesanal · abacaxi</div></div>
+  <div class="status">EXPERIÊNCIA 3D INTERATIVA</div>
+</header>
+<main>
+  <section class="stage" aria-label="Visualização 3D interativa do pote de abacaxi">
+    <div id="scene"></div>
+    <div class="stage-hint">ARRASTE PARA GIRAR · USE A LINHA PARA ABRIR EM CAMADAS</div>
+  </section>
+  <section class="side">
+    <div class="eyebrow">Uma experiência em camadas</div>
+    <h1>Abra. Descubra. Saboreie.</h1>
+    <p>Explore o pote TykaYurt de abacaxi em 3D, nas proporções do pote real. Deslize para a direita e ele abre em camadas — tampa, iogurte, geleia com pedaços e pote com a etiqueta colada. Volte para a esquerda para fechar.</p>
+    <div class="control-card">
+      <div class="control-top"><strong>Abertura do pote</strong><span id="state">FECHADO · 0%</span></div>
+      <input id="openRange" type="range" min="0" max="100" value="0" step=".1" aria-label="Progresso de abertura do pote">
+      <div class="range-labels"><span>← Fechar</span><span>Abrir em camadas →</span></div>
+      <div class="actions">
+        <button id="closeBtn">Fechar pote</button>
+        <button class="primary" id="openBtn">Abrir em camadas</button>
+      </div>
+      <p class="note">Dica: arraste o próprio modelo para observar o pote de outros ângulos.</p>
+    </div>
+  </section>
+</main>
+<footer><span>TYKAYURT® · IOGURTE ARTESANAL</span><span>MODELO 3D INTERATIVO</span></footer>
+</div>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+/* Proporções medidas nas fotos de referência (fechado e explodido):
+   pote largo e baixo, diâmetro ≈ 1,45× a altura; geleia ≈ 38% da
+   altura na base; iogurte até perto da tampa; etiqueta circular com
+   diâmetro ≈ 44% da largura do pote, colada na parede frontal. */
+const host=document.querySelector('#scene');
+const scene=new THREE.Scene();
+const camera=new THREE.PerspectiveCamera(33,1,.1,100);
+camera.position.set(0,2.6,9.4);
+const renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.outputColorSpace=THREE.SRGBColorSpace;
+renderer.toneMapping=THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure=1.12;
+renderer.shadowMap.enabled=true;
+renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+host.appendChild(renderer.domElement);
+const controls=new OrbitControls(camera,renderer.domElement);
+controls.enableDamping=true;controls.dampingFactor=.06;controls.target.set(0,1.25,0);
+controls.minDistance=6;controls.maxDistance=13;controls.maxPolarAngle=Math.PI*.78;controls.minPolarAngle=.3;
+controls.enablePan=false;
+
+scene.add(new THREE.HemisphereLight(0xfff6e8,0xd8c3a5,1.9));
+const key=new THREE.DirectionalLight(0xfff1de,3.2);key.position.set(-4,7,6);key.castShadow=true;
+key.shadow.mapSize.set(1024,1024);scene.add(key);
+const rim=new THREE.DirectionalLight(0xffffff,1.6);rim.position.set(4,5,-4);scene.add(rim);
+const fill=new THREE.PointLight(0xffe6c4,1.0,24);fill.position.set(0,2,6);scene.add(fill);
+
+const physical=(color,roughness=.3,extra={})=>new THREE.MeshPhysicalMaterial({color,roughness,clearcoat:.55,clearcoatRoughness:.22,side:THREE.DoubleSide,...extra});
+/* Plástico transparente sem cara de metal: transmissão alta, opacidade
+   baixa e fundo claro — o fundo marrom da referência explodida é o que
+   fazia a tampa parecer metálica. */
+const clear=physical(0xffffff,.08,{transparent:true,opacity:.22,transmission:.55,thickness:.18,ior:1.46,clearcoat:1});
+const lidMat=physical(0xfdfcf8,.1,{transparent:true,opacity:.5,transmission:.45,thickness:.14,clearcoat:1});
+const cream=physical(0xfff3dc,.34);
+const jam=physical(0xe8890c,.24);
+const chunkMat=physical(0xffc21f,.3);
+
+const root=new THREE.Group();scene.add(root);
+function lathe(points,material,segments=128){
+  const m=new THREE.Mesh(new THREE.LatheGeometry(points.map(p=>new THREE.Vector2(p[0],p[1])),segments),material);
+  m.castShadow=true;m.receiveShadow=true;return m;
+}
+
+/* Pote: parede cônica larga, base menor, borda enrolada no topo. */
+const vessel=lathe([[.03,.1],[1.1,.1],[1.2,.16],[1.24,.3],[1.4,1.62],[1.45,1.88],[1.46,1.95],[1.4,1.99],[1.36,1.9],[1.32,1.6],[1.16,.38],[.03,.3]],clear);
+root.add(vessel);
+const baseRing=new THREE.Mesh(new THREE.TorusGeometry(1.12,.05,14,110),clear);
+baseRing.rotation.x=Math.PI/2;baseRing.position.y=.15;root.add(baseRing);
+const rimRing=new THREE.Mesh(new THREE.TorusGeometry(1.43,.06,16,120),clear);
+rimRing.rotation.x=Math.PI/2;rimRing.position.y=1.93;root.add(rimRing);
+
+/* Geleia de abacaxi: base do pote, ~38% da altura, com pedaços. */
+const jamGroup=new THREE.Group();root.add(jamGroup);
+jamGroup.add(lathe([[.03,.3],[1.14,.3],[1.2,.42],[1.27,.82],[1.24,.88],[.03,.88]],jam));
+for(let i=0;i<30;i++){
+  const a=i*2.399,r=.25+(i%6)*.17;
+  const c=new THREE.Mesh(new THREE.DodecahedronGeometry(.085+(i%3)*.02),chunkMat);
+  c.position.set(Math.cos(a)*r,.42+(i%4)*.11,Math.sin(a)*r);
+  c.scale.set(1.35,.7,1);c.rotation.set(i,i*1.7,i*.6);c.castShadow=true;jamGroup.add(c);
+}
+
+/* Iogurte: corpo cremoso até perto da tampa; topo com espiral suave
+   como na referência explodida. */
+const yogurtGroup=new THREE.Group();root.add(yogurtGroup);
+yogurtGroup.add(lathe([[.03,.86],[1.24,.86],[1.3,1.0],[1.36,1.7],[1.34,1.84],[1.28,1.88],[.03,1.88]],cream));
+const swirl=new THREE.Mesh(new THREE.TorusGeometry(.55,.09,16,80),cream);
+swirl.rotation.x=Math.PI/2;swirl.position.y=1.87;swirl.scale.set(1,1,.45);yogurtGroup.add(swirl);
+const swirl2=new THREE.Mesh(new THREE.TorusGeometry(.26,.07,14,60),cream);
+swirl2.rotation.x=Math.PI/2;swirl2.position.y=1.89;swirl2.scale.set(1,1,.45);yogurtGroup.add(swirl2);
+
+/* Tampa: larga, baixa, com degraus e aba frontal de abertura,
+   como na foto do pote fechado. */
+const lidGroup=new THREE.Group();root.add(lidGroup);lidGroup.position.y=1.97;
+const lidSkirt=new THREE.Mesh(new THREE.CylinderGeometry(1.52,1.54,.2,128,1,true),lidMat);
+lidSkirt.position.y=.08;lidGroup.add(lidSkirt);
+const lidStep=new THREE.Mesh(new THREE.CylinderGeometry(1.44,1.5,.09,128,1,true),lidMat);
+lidStep.position.y=.22;lidGroup.add(lidStep);
+const lidTop=new THREE.Mesh(new THREE.CylinderGeometry(1.4,1.44,.07,128),lidMat);
+lidTop.position.y=.29;lidGroup.add(lidTop);
+const lidLip=new THREE.Mesh(new THREE.TorusGeometry(1.52,.055,16,130),lidMat);
+lidLip.rotation.x=Math.PI/2;lidLip.position.y=-.01;lidGroup.add(lidLip);
+const lidRing=new THREE.Mesh(new THREE.TorusGeometry(1.34,.032,12,120),lidMat);
+lidRing.rotation.x=Math.PI/2;lidRing.position.y=.3;lidGroup.add(lidRing);
+const tab=new THREE.Mesh(new THREE.CapsuleGeometry(.11,.3,6,14),lidMat);
+tab.rotation.x=Math.PI/2;tab.scale.set(1.5,1,.55);tab.position.set(0,-.02,1.55);lidGroup.add(tab);
+
+/* Etiqueta real recortada da foto fechada, curvada na parede do pote
+   (não é plano flutuante nem redesenho). */
+const labelTexture=new THREE.TextureLoader().load('./assets/rotulo-abacaxi.png');
+labelTexture.colorSpace=THREE.SRGBColorSpace;
+labelTexture.anisotropy=8;
+const label=new THREE.Mesh(
+  new THREE.CylinderGeometry(1.375,1.3,1.28,64,1,true,-.62,1.24),
+  new THREE.MeshBasicMaterial({map:labelTexture,transparent:true,side:THREE.DoubleSide})
+);
+label.position.y=1.02;root.add(label);
+
+const floor=new THREE.Mesh(new THREE.CircleGeometry(6,96),new THREE.MeshStandardMaterial({color:0xf3e3cb,roughness:.95}));
+floor.rotation.x=-Math.PI/2;floor.position.y=.01;floor.receiveShadow=true;scene.add(floor);
+
+let progress=0,target=0;
+const range=document.querySelector('#openRange'),state=document.querySelector('#state');
+function setTarget(v){target=Math.max(0,Math.min(100,v));range.value=target}
+range.addEventListener('input',e=>setTarget(+e.target.value));
+document.querySelector('#openBtn').addEventListener('click',()=>setTarget(100));
+document.querySelector('#closeBtn').addEventListener('click',()=>setTarget(0));
+const smooth=t=>t*t*(3-2*t);
+const clamp01=v=>Math.max(0,Math.min(1,v));
+function resize(){const w=host.clientWidth,h=host.clientHeight;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix()}
+new ResizeObserver(resize).observe(host);resize();
+function animate(){
+  requestAnimationFrame(animate);
+  progress+=(target-progress)*.085;
+  const t=smooth(progress/100);
+  /* Abertura em camadas na ordem da referência explodida:
+     tampa sobe primeiro, depois iogurte, depois geleia;
+     o pote com a etiqueta fica. */
+  const lidT=smooth(clamp01(t*1.5));
+  const yogT=smooth(clamp01(t*1.5-.25));
+  const jamT=smooth(clamp01(t*1.5-.5));
+  lidGroup.position.y=1.97+2.05*lidT;
+  lidGroup.rotation.x=-.1*lidT;
+  yogurtGroup.position.y=1.3*yogT;
+  jamGroup.position.y=.62*jamT;
+  /* Enquadra a pilha aberta sem cortar a tampa. */
+  root.scale.setScalar(1-.16*t);
+  root.position.y=-.35*t;
+  controls.target.y=1.25+.75*t;
+  state.textContent=(progress<1?'FECHADO':progress>99?'ABERTO EM CAMADAS':'ABRINDO')+' · '+Math.round(progress)+'%';
+  controls.update();renderer.render(scene,camera);
+}
+animate();
+</script>
+</body>
+</html>
