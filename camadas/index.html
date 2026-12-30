@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TykaYurt em camadas | Iogurte artesanal em Curitiba</title>
+<meta name="description" content="Veja o pote TykaYurt em camadas: tampa, iogurte, geleia e pote com a etiqueta.">
+<style>
+:root{--creme:#FFF8F0;--kraft:#D7C3A5;--kraft-suave:#F3E7D7;--vermelho:#E63946;--verde:#4C8E3D;--grafite:#2E2A31;--geleia:#8E2434;--p:0}
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:'Open Sans',system-ui,sans-serif;background:var(--creme);color:var(--grafite)}
+main{height:240vh}
+.palco{position:sticky;top:0;height:100dvh;overflow:hidden;display:flex;flex-direction:column;align-items:center;
+ background:radial-gradient(60% 45% at 50% 42%,var(--kraft-suave),transparent 70%),var(--creme)}
+header{text-align:center;padding:22px 16px 0;z-index:3}
+header h1{font-size:clamp(1.7rem,6vw,2.6rem);font-style:italic;font-family:Georgia,serif;font-weight:700}
+header p{color:#6b6259;margin-top:4px}
+.sabores{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:14px;z-index:3}
+.sabores button{min-height:44px;padding:10px 18px;border-radius:999px;border:2px solid var(--kraft);
+ background:#fff;font:inherit;font-weight:700;cursor:pointer;color:var(--grafite)}
+.sabores button[aria-pressed="true"]{background:var(--vermelho);border-color:var(--vermelho);color:#fff}
+.cena{position:relative;flex:1;width:min(94vw,640px);cursor:pointer}
+.camada{position:absolute;left:50%;width:min(76vw,500px);transform:translateX(-50%);will-change:transform}
+.camada img{width:100%;display:block}
+#pote{bottom:4%;z-index:1;transform:translateX(calc(-50% - var(--p)*9vw))}
+#pote img{filter:drop-shadow(0 18px 24px rgb(46 42 49/.18))}
+.disco{height:clamp(54px,11vw,84px);border-radius:50%;left:50%}
+#geleia{bottom:calc(4% + min(30vw,190px));z-index:2;width:min(68vw,440px);
+ background:radial-gradient(60% 90% at 38% 30%,color-mix(in srgb,var(--geleia) 55%,#fff),var(--geleia) 62%,color-mix(in srgb,var(--geleia) 72%,#000));
+ box-shadow:inset 0 -14px 22px rgb(0 0 0/.25),0 14px 22px rgb(46 42 49/.16);
+ transform:translateX(calc(-50% - var(--p)*9vw)) translateY(calc(var(--p)*-15vh)) scale(calc(.55 + var(--p)*.45));
+ opacity:var(--p)}
+#iogurte{bottom:calc(4% + min(34vw,215px));z-index:3;width:min(70vw,460px);
+ background:radial-gradient(60% 90% at 38% 28%,#fff,#FFF6E8 58%,#EBDCC4);
+ box-shadow:inset 0 -14px 22px rgb(180 150 105/.35),0 14px 22px rgb(46 42 49/.14);
+ transform:translateX(calc(-50% - var(--p)*9vw)) translateY(calc(var(--p)*-29vh)) scale(calc(.55 + var(--p)*.45));
+ opacity:var(--p)}
+#tampa{bottom:calc(4% + min(42vw,270px));z-index:4;
+ transform:translateX(calc(-50% - var(--p)*9vw)) translateY(calc(var(--p)*-43vh))}
+.rotulo{position:absolute;right:0;display:flex;align-items:center;gap:8px;font-weight:700;font-size:.95rem;
+ opacity:var(--p);z-index:5;white-space:nowrap}
+.rotulo::before{content:"";width:clamp(18px,6vw,54px);height:2px;background:var(--kraft)}
+#r-tampa{bottom:calc(4% + min(42vw,270px) + 8vh);transform:translateY(calc(var(--p)*-43vh))}
+#r-iogurte{bottom:calc(4% + min(34vw,215px) + 4vh);transform:translateY(calc(var(--p)*-29vh))}
+#r-geleia{bottom:calc(4% + min(30vw,190px) + 4vh);transform:translateY(calc(var(--p)*-15vh))}
+#r-pote{bottom:14%}
+footer{padding:0 16px calc(20px + env(safe-area-inset-bottom));text-align:center;z-index:3}
+footer .preco{color:var(--vermelho);font-weight:700;font-size:1.15rem}
+footer .dica{color:#6b6259;font-size:.9rem;margin-top:4px}
+input[type=range]{width:min(80vw,380px);accent-color:var(--vermelho);height:44px}
+@media (max-width:560px){.rotulo{font-size:.82rem}.camada{width:min(72vw,500px)}#geleia{width:min(64vw,440px)}#iogurte{width:min(66vw,460px)}}
+@media (prefers-reduced-motion:reduce){main{height:100dvh}}
+</style>
+</head>
+<body>
+<main>
+<div class="palco">
+  <header>
+    <h1>TykaYurt em camadas</h1>
+    <p>Role, arraste ou toque para separar o pote.</p>
+    <div class="sabores" role="group" aria-label="Sabor">
+      <button data-sabor="morango" data-cor="#8E2434" data-nome="Morango" aria-pressed="true">Morango</button>
+      <button data-sabor="abacaxi" data-cor="#E9A820" data-nome="Abacaxi" aria-pressed="false">Abacaxi</button>
+      <button data-sabor="amora" data-cor="#5E1224" data-nome="Amora" aria-pressed="false">Amora</button>
+      <button data-sabor="pessego" data-cor="#F2994A" data-nome="Pêssego" aria-pressed="false">Pêssego</button>
+    </div>
+  </header>
+
+  <div class="cena" id="cena" title="Toque para separar ou montar">
+    <div class="camada" id="pote"><img id="pote-img" src="assets/morango-3d.webp" alt="Pote TykaYurt de Morango com a etiqueta colada"></div>
+    <div class="camada disco" id="geleia" aria-hidden="true"></div>
+    <div class="camada disco" id="iogurte" aria-hidden="true"></div>
+    <div class="camada" id="tampa"><img id="tampa-img" src="assets/morango-tampa.webp" alt="" aria-hidden="true"></div>
+    <span class="rotulo" id="r-tampa">Tampa</span>
+    <span class="rotulo" id="r-iogurte">Iogurte</span>
+    <span class="rotulo" id="r-geleia">Geleia</span>
+    <span class="rotulo" id="r-pote">Pote com etiqueta</span>
+  </div>
+
+  <footer>
+    <p class="preco"><span id="nome">Morango</span> · R$ 19,90 <small>· pote de 500 ml</small></p>
+    <input type="range" id="controle" min="0" max="100" value="0" aria-label="Separar as camadas">
+    <p class="dica">Tampa · iogurte · geleia · pote com a etiqueta colada</p>
+  </footer>
+</div>
+</main>
+<script>
+const raiz=document.documentElement, controle=document.getElementById('controle');
+const reduzido=matchMedia('(prefers-reduced-motion: reduce)').matches;
+let alvo=0, atual=0, manual=false;
+function porScroll(){
+  if(manual) return;
+  const max=document.body.scrollHeight-innerHeight;
+  alvo=max>0?Math.min(1,Math.max(0,scrollY/max)):0;
+}
+addEventListener('scroll',porScroll,{passive:true}); porScroll();
+controle.addEventListener('input',()=>{manual=true;alvo=controle.value/100});
+document.getElementById('cena').addEventListener('click',()=>{
+  manual=true; alvo=alvo>0.5?0:1; controle.value=alvo*100;
+});
+(function laco(){
+  atual+=(alvo-atual)*(reduzido?1:0.09);
+  if(Math.abs(alvo-atual)<0.0005) atual=alvo;
+  raiz.style.setProperty('--p',atual.toFixed(4));
+  if(!manual) controle.value=Math.round(atual*100);
+  requestAnimationFrame(laco);
+})();
+document.querySelectorAll('.sabores button').forEach(b=>b.addEventListener('click',()=>{
+  document.querySelectorAll('.sabores button').forEach(x=>x.setAttribute('aria-pressed','false'));
+  b.setAttribute('aria-pressed','true');
+  const s=b.dataset.sabor;
+  document.getElementById('pote-img').src=`assets/${s}-3d.webp`;
+  document.getElementById('pote-img').alt=`Pote TykaYurt de ${b.dataset.nome} com a etiqueta colada`;
+  document.getElementById('tampa-img').src=`assets/${s}-tampa.webp`;
+  document.getElementById('nome').textContent=b.dataset.nome;
+  raiz.style.setProperty('--geleia',b.dataset.cor);
+}));
+</script>
+</body>
+</html>
