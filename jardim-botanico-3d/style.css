@@ -375,3 +375,17 @@ button:focus-visible, a:focus-visible {
   outline-offset: 3px;
 }
 #pontos button:focus-visible { outline-offset: 4px; }
+
+/* medidor de fps (?fps=1): fora do caminho do visitante normal */
+#medidor-fps {
+  position: fixed;
+  left: 10px;
+  bottom: 10px;
+  z-index: 60;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(10, 26, 16, 0.72);
+  color: #d9f2c2;
+  font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+  pointer-events: none;
+}
