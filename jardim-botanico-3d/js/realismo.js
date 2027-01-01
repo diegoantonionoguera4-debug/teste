@@ -1,13 +1,18 @@
-// Realismo procedural (v2): as 12 palavras-chave do Reel aplicadas sem
-// nenhum asset de terceiro. O GLB da v1 nao traz UVs (so a placa), entao
-// noise/normal/roughness sao amostrados de forma triplanar em espaco de
-// mundo, a partir de texturas geradas em canvas aqui mesmo. Tudo entra
-// por onBeforeCompile nos MeshStandardMaterial existentes: se algo
-// falhar, o material original da v1 continua valendo (try/catch fora).
+// Realismo + texturas procedurais (v2/v3): as 12 palavras-chave e o
+// passe de texturas visível em toda a cena, sem nenhum asset de
+// terceiro. O GLB não traz UVs (só a placa), então albedo, normal e
+// roughness (gerados em texturas.js) são amostrados de forma triplanar
+// em espaço de mundo, via onBeforeCompile nos MeshStandardMaterial.
+// Se algo falhar, o material original continua valendo (try/catch fora).
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import {
+  gerarTextura, prepararTexturas, estatisticasTexturas, TIPOS_TEXTURA,
+} from "./texturas.js";
 
-// Uniforms compartilhados: um objeto so, atualizado pelo main.js.
+export { estatisticasTexturas };
+
+// Uniforms compartilhados: um objeto só, atualizado pelo main.js.
 export const realismoUniforms = {
   uTempoReal: { value: 0 },
   uTardeReal: { value: 0 },
@@ -15,188 +20,138 @@ export const realismoUniforms = {
   uCorSolReal: { value: new THREE.Color(0xfff2dc) },
 };
 
-// ------------------------------------------------------------ ruido tileavel
-function latticeAleatorio(n, semente) {
-  let s = semente >>> 0;
-  const rand = () => {
-    s = (s * 1664525 + 1013904223) >>> 0;
-    return s / 4294967296;
-  };
-  const grade = new Float32Array(n * n);
-  for (let i = 0; i < n * n; i++) grade[i] = rand();
-  return grade;
+// Qualidade das texturas: camada baixa gera metade da resolução
+// (1/4 da memória); anisotropia no máximo suportado até 8 para o chão
+// não borrar em ângulo rasante.
+let fatorTextura = 1;
+let anisotropiaTextura = 8;
+export function configurarTexturas({ qualidade = 1, anisotropiaMax = 8 } = {}) {
+  fatorTextura = qualidade === 0 ? 0.5 : 1;
+  anisotropiaTextura = Math.max(1, Math.min(8, anisotropiaMax || 8));
 }
 
-// value noise com wrap (tileavel) amostrado em [0,1)
-function amostrarRuido(grade, n, x, y) {
-  const xi = Math.floor(x), yi = Math.floor(y);
-  const xf = x - xi, yf = y - yi;
-  const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
-  const p = (a, b) => grade[(((b % n) + n) % n) * n + (((a % n) + n) % n)];
-  return (
-    p(xi, yi) * (1 - u) * (1 - v) + p(xi + 1, yi) * u * (1 - v) +
-    p(xi, yi + 1) * (1 - u) * v + p(xi + 1, yi + 1) * u * v
-  );
+// Gera todas as texturas em etapas durante o loading (com progresso).
+export async function prepararTodasTexturas(onProgresso) {
+  const stats = await prepararTexturas(
+    Object.keys(TIPOS_TEXTURA), fatorTextura, onProgresso);
+  console.info(
+    `[jardim] texturas: ${stats.quantidade} tipos, ` +
+    `${stats.memoriaMB} MB na GPU (com mipmaps), ` +
+    `geração ${stats.tempoGeracaoMs} ms`);
+  return stats;
 }
 
-function fbmTileavel(tamanho, semente, oitavas = 4, base = 4) {
-  const grades = [];
-  for (let o = 0; o < oitavas; o++) {
-    grades.push(latticeAleatorio(base * 2 ** o, semente + o * 7919));
-  }
-  const saida = new Float32Array(tamanho * tamanho);
-  for (let y = 0; y < tamanho; y++) {
-    for (let x = 0; x < tamanho; x++) {
-      let soma = 0, amp = 0.55, total = 0;
-      for (let o = 0; o < oitavas; o++) {
-        const n = base * 2 ** o;
-        soma += amp * amostrarRuido(grades[o], n, (x / tamanho) * n, (y / tamanho) * n);
-        total += amp;
-        amp *= 0.55;
-      }
-      saida[y * tamanho + x] = soma / total;
-    }
-  }
-  return saida;
-}
-
-// Heightmaps por tipo de superficie (tudo procedural, tileavel).
-function heightmap(tipo, tamanho = 256) {
-  const fbm = fbmTileavel(tamanho, 1234 + tipo.length * 131, 4, 4);
-  const fino = fbmTileavel(tamanho, 987 + tipo.length * 57, 3, 32);
-  const h = new Float32Array(tamanho * tamanho);
-  const gradeCasca = tipo === "casca" ? latticeAleatorio(64, 555) : null;
-  for (let y = 0; y < tamanho; y++) {
-    for (let x = 0; x < tamanho; x++) {
-      const i = y * tamanho + x;
-      const u = x / tamanho, v = y / tamanho;
-      let valor = fbm[i];
-      if (tipo === "madeira") {
-        // veios: faixas senoidais deformadas pelo fbm
-        valor = 0.5 + 0.5 * Math.sin((u * 9 + fbm[i] * 1.6) * Math.PI * 2);
-        valor = valor * 0.75 + fino[i] * 0.25;
-      } else if (tipo === "casca") {
-        // sulcos verticais esticados
-        const esticado = amostrarRuido(gradeCasca, 64, u * 64, v * 6);
-        valor = esticado * 0.7 + fino[i] * 0.3;
-      } else if (tipo === "pedra") {
-        valor = Math.pow(fbm[i], 1.4) * 0.8 + fino[i] * 0.2;
-      } else if (tipo === "grama" || tipo === "folha") {
-        valor = fino[i] * 0.75 + fbm[i] * 0.25;
-      } else if (tipo === "saibro") {
-        valor = Math.pow(fino[i], 1.8);
-      }
-      h[i] = valor;
-    }
-  }
-  return h;
-}
-
-// Textura de detalhe: RGB = normal map (do heightmap), A = variacao de
-// roughness. Uma textura so, amostrada triplanar no shader.
-const cacheDetalhe = new Map();
-function texturaDetalhe(tipo) {
-  if (cacheDetalhe.has(tipo)) return cacheDetalhe.get(tipo);
-  const tamanho = 256;
-  const h = heightmap(tipo, tamanho);
+const cacheCanvasTex = new Map();
+function texturaCanvas(tipo, canal) {
+  const chave = `${tipo}:${canal}:${fatorTextura}`;
+  if (cacheCanvasTex.has(chave)) return cacheCanvasTex.get(chave);
+  const gerada = gerarTextura(tipo, fatorTextura);
   const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = tamanho;
+  canvas.width = canvas.height = gerada.tamanho;
   const ctx = canvas.getContext("2d");
-  const img = ctx.createImageData(tamanho, tamanho);
-  const em = (x, y) =>
-    h[(((y % tamanho) + tamanho) % tamanho) * tamanho +
-      (((x % tamanho) + tamanho) % tamanho)];
-  const forca = tipo === "casca" ? 3.2 : tipo === "madeira" ? 2.2 : 1.6;
-  for (let y = 0; y < tamanho; y++) {
-    for (let x = 0; x < tamanho; x++) {
-      const i = (y * tamanho + x) * 4;
-      const dx = (em(x - 1, y) - em(x + 1, y)) * forca;
-      const dy = (em(x, y - 1) - em(x, y + 1)) * forca;
-      const inv = 1 / Math.hypot(dx, dy, 1);
-      img.data[i] = (dx * inv * 0.5 + 0.5) * 255;
-      img.data[i + 1] = (dy * inv * 0.5 + 0.5) * 255;
-      img.data[i + 2] = (inv * 0.5 + 0.5) * 255;
-      // roughness: alto = mais aspero; correlacionado ao relevo
-      img.data[i + 3] = 140 + h[y * tamanho + x] * 115;
-    }
-  }
-  ctx.putImageData(img, 0, 0);
+  const dados = canal === "albedo" ? gerada.albedo : gerada.detalhe;
+  ctx.putImageData(
+    new ImageData(new Uint8ClampedArray(dados), gerada.tamanho, gerada.tamanho),
+    0, 0);
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = 4;
-  cacheDetalhe.set(tipo, tex);
+  tex.anisotropy = anisotropiaTextura;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  if (canal === "albedo") tex.colorSpace = THREE.SRGBColorSpace;
+  cacheCanvasTex.set(chave, tex);
   return tex;
 }
 
-// Textura de ruido de cor (duas escalas sao combinadas no shader).
-let texturaRuidoCor = null;
-function ruidoCor() {
-  if (texturaRuidoCor) return texturaRuidoCor;
-  const tamanho = 256;
-  const fbm = fbmTileavel(tamanho, 4242, 5, 4);
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = tamanho;
-  const ctx = canvas.getContext("2d");
-  const img = ctx.createImageData(tamanho, tamanho);
-  for (let i = 0; i < tamanho * tamanho; i++) {
-    const v = Math.round(fbm[i] * 255);
-    img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = v;
-    img.data[i * 4 + 3] = 255;
-  }
-  ctx.putImageData(img, 0, 0);
-  texturaRuidoCor = new THREE.CanvasTexture(canvas);
-  texturaRuidoCor.wrapS = texturaRuidoCor.wrapT = THREE.RepeatWrapping;
-  texturaRuidoCor.anisotropy = 4;
-  return texturaRuidoCor;
+// Normal map da água do lago (duas camadas rolando no shader do main).
+export function texturaNormalAgua() {
+  return texturaCanvas("aguaNormal", "detalhe");
 }
 
-// ------------------------------------------------------- parametros por material
-// escala: repeticoes por metro (triplanar). corVar: quanto o ruido mexe
-// na cor. normal: forca do normal map. roughVar: variacao do roughness
-// map. sss: translucidez de folha. rim: fresnel de borda. aoChao: AO de
-// contato perto do chao. molhado: escurece e alisa perto de fonte/lago.
-// caustics: padrao de luz na agua projetado (areia/pedra/agua da fonte).
-const PARAMS = {
-  Grama:        { tipo: "grama",  escala: 0.16, corVar: 0.34, normal: 0.35, roughVar: 0.12 },
-  GramaClara:   { tipo: "grama",  escala: 0.2,  corVar: 0.3,  normal: 0.35, roughVar: 0.12 },
-  GramaEscura:  { tipo: "grama",  escala: 0.14, corVar: 0.36, normal: 0.4,  roughVar: 0.12 },
-  Saibro:       { tipo: "saibro", escala: 0.55, corVar: 0.3,  normal: 0.7,  roughVar: 0.18 },
-  Areia:        { tipo: "saibro", escala: 0.6,  corVar: 0.22, normal: 0.6,  roughVar: 0.15, caustics: 0.5, molhado: 0.7 },
-  Madeira:      { tipo: "madeira", escala: 0.5, corVar: 0.38, normal: 0.9,  roughVar: 0.25, aoChao: 0.5 },
-  Pedra:        { tipo: "pedra",  escala: 0.4,  corVar: 0.3,  normal: 0.85, roughVar: 0.3,  aoChao: 0.55, molhado: 1, caustics: 0.35 },
-  Concreto:     { tipo: "pedra",  escala: 0.3,  corVar: 0.18, normal: 0.5,  roughVar: 0.2,  aoChao: 0.5 },
-  Tronco:       { tipo: "casca",  escala: 0.7,  corVar: 0.42, normal: 1.2,  roughVar: 0.2,  aoChao: 0.7 },
-  Folha:        { tipo: "folha",  escala: 0.85, corVar: 0.4,  normal: 0.55, roughVar: 0.3,  sss: 0.85, rim: 0.35, aoChao: 0.45, rough: 0.68 },
-  FolhaClara:   { tipo: "folha",  escala: 0.85, corVar: 0.38, normal: 0.55, roughVar: 0.3,  sss: 1.0,  rim: 0.4,  aoChao: 0.4,  rough: 0.62 },
-  Araucaria:    { tipo: "folha",  escala: 0.7,  corVar: 0.36, normal: 0.6,  roughVar: 0.3,  sss: 0.7,  rim: 0.3,  aoChao: 0.4,  rough: 0.72 },
-  Buxo:         { tipo: "folha",  escala: 1.1,  corVar: 0.42, normal: 0.7,  roughVar: 0.28, sss: 0.55, rim: 0.25, aoChao: 0.65, rough: 0.7 },
-  Ferro:        { tipo: "pedra",  escala: 0.8,  corVar: 0.16, normal: 0.3,  roughVar: 0.35, aoChao: 0.4 },
-  FerroBranco:  { tipo: "pedra",  escala: 0.8,  corVar: 0.1,  normal: 0.25, roughVar: 0.3,  rim: 0.2 },
-  Bronze:       { tipo: "pedra",  escala: 0.9,  corVar: 0.2,  normal: 0.35, roughVar: 0.35 },
-  Predio:       { tipo: "pedra",  escala: 0.12, corVar: 0.14, normal: 0.2,  roughVar: 0.15 },
-  PredioAzul:   { tipo: "pedra",  escala: 0.12, corVar: 0.14, normal: 0.2,  roughVar: 0.15 },
-  CoberturaEscura: { tipo: "saibro", escala: 0.5, corVar: 0.16, normal: 0.4, roughVar: 0.25 },
-  AguaFonte:    { tipo: "pedra",  escala: 0.4,  corVar: 0.05, normal: 0.15, roughVar: 0.1,  caustics: 1 },
-  Carpa:        { tipo: "folha",  escala: 1.2,  corVar: 0.25, normal: 0.3,  roughVar: 0.3,  rim: 0.3 },
-  CarpaBranca:  { tipo: "folha",  escala: 1.2,  corVar: 0.2,  normal: 0.3,  roughVar: 0.3,  rim: 0.3 },
+// ------------------------------------------- parâmetros por material/objeto
+// tipo: receita em texturas.js. escala: repetições por metro (1/tile
+// físico, ajustável). albedo: força da troca da cor chapada pela
+// textura. modo: 0 substitui (× tintura), 1 multiplica o tom do
+// material, 2 carpa (máscara de manchas), 3 flor (máscara de pétala).
+// normal/rough: força do normal map e do roughness map. sss/rim/aoChao/
+// molhado/caustics/fluxo: efeitos da v2 mantidos.
+const BASE = {
+  Grama:        { tipo: "grama", tintura: [0.86, 1.04, 0.8], albedo: 0.94, normal: 0.85, rough: 0.85, corVar: 0.16 },
+  GramaClara:   { tipo: "grama", tintura: [1.12, 1.16, 0.82], albedo: 0.94, normal: 0.85, rough: 0.85, corVar: 0.15 },
+  GramaEscura:  { tipo: "grama", tintura: [0.62, 0.82, 0.6], albedo: 0.94, normal: 0.9, rough: 0.85, corVar: 0.16 },
+  Saibro:       { tipo: "saibro", albedo: 0.96, normal: 1.15, rough: 0.9, corVar: 0.12 },
+  Areia:        { tipo: "saibro", tintura: [1.22, 1.14, 0.92], albedo: 0.95, normal: 1.0, rough: 0.9, corVar: 0.1, caustics: 0.5, molhado: 0.7 },
+  Madeira:      { tipo: "madeira", albedo: 0.96, normal: 1.1, rough: 0.9, corVar: 0.12, aoChao: 0.5 },
+  Pedra:        { tipo: "pedraBloco", albedo: 0.97, normal: 1.25, rough: 0.92, corVar: 0.1, aoChao: 0.55, molhado: 1, caustics: 0.35 },
+  Concreto:     { tipo: "concreto", albedo: 0.94, normal: 0.8, rough: 0.9, corVar: 0.1, aoChao: 0.5 },
+  Tronco:       { tipo: "casca", albedo: 0.97, normal: 1.35, rough: 0.92, corVar: 0.14, aoChao: 0.7 },
+  Folha:        { tipo: "copa", albedo: 0.96, normal: 1.05, rough: 0.85, corVar: 0.14, sss: 0.85, rim: 0.35, aoChao: 0.45 },
+  FolhaClara:   { tipo: "copa", tintura: [1.14, 1.18, 0.9], albedo: 0.96, normal: 1.05, rough: 0.85, corVar: 0.13, sss: 1.0, rim: 0.4, aoChao: 0.4 },
+  Araucaria:    { tipo: "araucariaCopa", albedo: 0.97, normal: 1.15, rough: 0.88, corVar: 0.12, sss: 0.7, rim: 0.3, aoChao: 0.4 },
+  Buxo:         { tipo: "buxo", albedo: 0.97, normal: 1.1, rough: 0.88, corVar: 0.13, sss: 0.55, rim: 0.25, aoChao: 0.65 },
+  Ferro:        { tipo: "metalEscuro", albedo: 0.94, normal: 0.8, rough: 0.9, corVar: 0.1, aoChao: 0.4 },
+  FerroBranco:  { tipo: "metalBranco", albedo: 0.94, normal: 0.7, rough: 0.9, corVar: 0.07, rim: 0.2 },
+  Bronze:       { tipo: "bronze", albedo: 0.95, normal: 0.85, rough: 0.9, corVar: 0.1 },
+  Predio:       { tipo: "predio", tintura: [0.92, 0.98, 1.04], albedo: 0.97, normal: 0.7, rough: 0.92, corVar: 0.06 },
+  PredioAzul:   { tipo: "predio", tintura: [0.72, 0.86, 1.08], albedo: 0.97, normal: 0.7, rough: 0.92, corVar: 0.06 },
+  CoberturaEscura: { tipo: "cobertura", tintura: [0.72, 0.74, 0.8], albedo: 0.96, normal: 1.2, rough: 0.9, corVar: 0.1 },
+  AguaFonte:    { tipo: "aguaNormal", albedo: 0.55, normal: 0.7, rough: 0.7, corVar: 0.04, caustics: 1, fluxo: 0.5 },
+  Carpa:        { tipo: "carpa", modo: 2, albedo: 0.96, normal: 0.9, rough: 0.85, corVar: 0.08, rim: 0.3 },
+  CarpaBranca:  { tipo: "carpa", modo: 2, albedo: 0.96, normal: 0.9, rough: 0.85, corVar: 0.08, rim: 0.3 },
 };
-const FLORES = ["FlorAmarela", "FlorBranca", "FlorLilas", "FlorRosa", "FlorVermelha"];
-for (const flor of FLORES) {
-  PARAMS[flor] = { tipo: "folha", escala: 1.4, corVar: 0.3, normal: 0.4, roughVar: 0.25, sss: 0.45, rim: 0.3, rough: 0.55 };
+for (const flor of ["FlorAmarela", "FlorBranca", "FlorLilas", "FlorRosa", "FlorVermelha"]) {
+  BASE[flor] = { tipo: "flor", modo: 3, albedo: 0.97, normal: 1.0, rough: 0.85, corVar: 0.1, sss: 0.45, rim: 0.3 };
+}
+
+// Variações por objeto: o mesmo material do GLB veste coisas diferentes
+// (cachepô de cerâmica com material Madeira, pedras do lago sem junta…).
+function resolverParams(materialNome, objetoNome) {
+  const base = BASE[materialNome];
+  if (!base) return null;
+  const nome = objetoNome || "";
+  const troca = (extra) => ({ ...base, ...extra });
+  if (nome === "Lago_Pedras") return troca({ tipo: "rocha", caustics: 0.45 });
+  if (nome === "Sensacoes_Cachepos") return troca({ tipo: "ceramica", aoChao: 0.6 });
+  if (nome === "Entrada_PlacaFundo") return troca({ tipo: "placa", sss: 0, rim: 0 });
+  if (nome === "Entrada_PlacaTexto") return troca({ tipo: "letras", albedo: 0.9 });
+  if (nome === "Lago_Nenufares") return troca({ tipo: "nenufar", sss: 0.5 });
+  if (nome === "Lago_Pista") return troca({ tipo: "pista" });
+  if (nome === "Sensacoes_Caminho") return troca({ tipo: "terra", tintura: [1.08, 1.0, 0.88] });
+  if (nome === "Galeria_Caminho") return troca({ tipo: "pedraBloco", molhado: 0.25, caustics: 0 });
+  if (nome === "Bosque_Troncos") return troca({ tipo: "cascaAraucaria" });
+  if (nome.startsWith("Estufa_Plantas") || nome.startsWith("Galeria_Plantas") ||
+      nome.startsWith("Sensacoes_Ervas")) {
+    return troca({ tipo: "folhaLarga" });
+  }
+  if (nome === "Pergolado_Trepadeira" || nome === "Jardim_Folhagem") {
+    return troca({ tipo: "copa" });
+  }
+  if (nome === "Estufa_Espelho" || nome === "Fonte_Agua") {
+    return troca({ fluxo: 0.06, albedo: 0.4 });
+  }
+  if (nome === "Fonte_Jatos") return troca({ fluxo: 0.85, albedo: 0.65 });
+  if (nome === "Terreno_Manchas") return troca({ tintura: [1.2, 1.12, 0.72] });
+  if (nome === "Jardim_Parterre") return troca({ tintura: [1.05, 1.18, 0.85] });
+  return base;
 }
 
 const GLSL_COMUM = /* glsl */ `
-  uniform sampler2D uRuidoCor;
+  uniform sampler2D uAlbedo;
   uniform sampler2D uDetalhe;
   uniform float uEscala;
+  uniform float uAlbedoForca;
+  uniform float uAlbedoModo;
+  uniform vec3 uTintura;
   uniform float uCorVar;
   uniform float uNormalForca;
-  uniform float uRoughVar;
+  uniform float uRoughForca;
   uniform float uSss;
   uniform float uRim;
   uniform float uAoChao;
   uniform float uMolhado;
   uniform float uCaustics;
+  uniform float uFluxo;
   uniform float uTempoReal;
   uniform float uTardeReal;
   uniform vec3 uDirSolReal;
@@ -214,7 +169,6 @@ const GLSL_COMUM = /* glsl */ `
          + texture2D(tex, p.xz) * w.y
          + texture2D(tex, p.xy) * w.z;
   }
-  // causticas classicas iterativas (padrao de luz refratada na agua)
   float caustica(vec2 uv, float tempo) {
     vec2 p = mod(uv * 6.28318, 6.28318) - 250.0;
     vec2 i = p;
@@ -240,25 +194,29 @@ const GLSL_COMUM = /* glsl */ `
   }
 `;
 
-// Aplica o pacote de realismo num material padrao do GLB (por nome).
-// Retorna true se aplicou. Qualquer erro: material fica como na v1.
-export function melhorarMaterial(material) {
-  const p = PARAMS[material.name];
+// Aplica textura + realismo num material do GLB (por nome do material e
+// do objeto). Retorna true se aplicou; erro = material original vale.
+export function melhorarMaterial(material, objetoNome = "") {
+  const p = resolverParams(material.name, objetoNome);
   if (!p || material.userData.realismo) return false;
   material.userData.realismo = true;
-  if (p.rough !== undefined) material.roughness = p.rough;
+  const tile = TIPOS_TEXTURA[p.tipo].tile;
   const uniformsPropios = {
-    uRuidoCor: { value: ruidoCor() },
-    uDetalhe: { value: texturaDetalhe(p.tipo) },
-    uEscala: { value: p.escala },
+    uAlbedo: { value: texturaCanvas(p.tipo, "albedo") },
+    uDetalhe: { value: texturaCanvas(p.tipo, "detalhe") },
+    uEscala: { value: (p.escala || 1) / tile },
+    uAlbedoForca: { value: p.albedo },
+    uAlbedoModo: { value: p.modo || 0 },
+    uTintura: { value: new THREE.Vector3(...(p.tintura || [1, 1, 1])) },
     uCorVar: { value: p.corVar },
     uNormalForca: { value: p.normal },
-    uRoughVar: { value: p.roughVar },
+    uRoughForca: { value: p.rough },
     uSss: { value: p.sss || 0 },
     uRim: { value: p.rim || 0 },
     uAoChao: { value: p.aoChao || 0 },
     uMolhado: { value: p.molhado || 0 },
     uCaustics: { value: p.caustics || 0 },
+    uFluxo: { value: p.fluxo || 0 },
   };
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniformsPropios, realismoUniforms);
@@ -270,47 +228,74 @@ export function melhorarMaterial(material) {
         vRealNormal = normalize(mat3(modelMatrix) * objectNormal);`);
     shader.fragmentShader = shader.fragmentShader
       .replace("#include <common>", "#include <common>\n" + GLSL_COMUM)
-      // 1) procedural noise na cor, duas escalas (mancha larga + grao)
+      // albedo procedural triplanar (a textura que se lê) + variação
+      // larga de cor por cima, p/ quebrar a repetição do tile
       .replace("#include <color_fragment>", `#include <color_fragment>
         {
           vec3 nMundo = normalize(vRealNormal);
-          float larga = amostraTri(uRuidoCor, vRealMundo * uEscala * 0.14, nMundo).r;
-          float grao = amostraTri(uRuidoCor, vRealMundo * uEscala, nMundo).r;
-          float variacao = (larga - 0.5) * 1.15 + (grao - 0.5) * 0.85;
-          diffuseColor.rgb *= 1.0 + variacao * uCorVar;
-          // compensacao leve de saturacao para o ACES nao lavar o verde
+          vec3 posTex = vRealMundo * uEscala;
+          posTex.y += uTempoReal * uFluxo;
+          vec4 tex = amostraTri(uAlbedo, posTex, nMundo);
+          float lumTex = dot(tex.rgb, vec3(0.299, 0.587, 0.114));
+          vec3 corFinal;
+          if (uAlbedoModo > 2.5) {
+            // flor: alfa = máscara (pétala 1, centro ~0,55, folha 0)
+            float petala = smoothstep(0.75, 0.95, tex.a);
+            float centro = smoothstep(0.32, 0.58, tex.a) * (1.0 - petala);
+            corFinal = tex.rgb;
+            corFinal = mix(corFinal,
+              diffuseColor.rgb * (0.5 + lumTex * 0.95), petala);
+            corFinal = mix(corFinal, vec3(0.42, 0.3, 0.1), centro);
+          } else if (uAlbedoModo > 1.5) {
+            // carpa: manchas laranja sobre a cor do material
+            vec3 base = diffuseColor.rgb * (0.72 + lumTex * 0.6);
+            vec3 mancha = vec3(0.9, 0.36, 0.11) * (0.5 + lumTex * 0.85);
+            corFinal = mix(base, mancha, smoothstep(0.72, 0.95, tex.a));
+          } else if (uAlbedoModo > 0.5) {
+            corFinal = diffuseColor.rgb * tex.rgb * 1.7 * uTintura;
+          } else {
+            corFinal = tex.rgb * uTintura;
+          }
+          diffuseColor.rgb = mix(diffuseColor.rgb, corFinal, uAlbedoForca);
+          float larga = amostraTri(uDetalhe,
+            vRealMundo * uEscala * 0.13, nMundo).a;
+          diffuseColor.rgb *= 1.0 + (larga - 0.78) * uCorVar;
           float lum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-          diffuseColor.rgb = mix(vec3(lum), diffuseColor.rgb, 1.07);
+          diffuseColor.rgb = mix(vec3(lum), diffuseColor.rgb, 1.06);
           if (uMolhado > 0.0) {
-            diffuseColor.rgb *= 1.0 - mascaraMolhado(vRealMundo) * uMolhado * 0.32;
+            diffuseColor.rgb *= 1.0 - mascaraMolhado(vRealMundo) * uMolhado * 0.34;
           }
         }`)
-      // 3) roughness map triplanar (+ pedra/areia molhada alisa)
+      // roughness map: o alfa do detalhe é o roughness absoluto da receita
       .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
         {
-          vec4 det = amostraTri(uDetalhe, vRealMundo * uEscala, normalize(vRealNormal));
+          vec3 posTex = vRealMundo * uEscala;
+          posTex.y += uTempoReal * uFluxo;
+          vec4 det = amostraTri(uDetalhe, posTex, normalize(vRealNormal));
           roughnessFactor = clamp(
-            roughnessFactor + (det.a - 0.72) * uRoughVar * 2.0, 0.04, 1.0);
+            mix(roughnessFactor, det.a, uRoughForca), 0.04, 1.0);
           if (uMolhado > 0.0) {
             roughnessFactor = mix(roughnessFactor, 0.16,
               mascaraMolhado(vRealMundo) * uMolhado * 0.85);
           }
         }`)
-      // 2) normal mapping triplanar (aproximacao em frame tangente)
+      // normal mapping triplanar (aproximação em frame tangente)
       .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
         {
           vec3 nMundo = normalize(vRealNormal);
-          vec3 nTex = amostraTri(uDetalhe, vRealMundo * uEscala, nMundo).rgb * 2.0 - 1.0;
+          vec3 posTex = vRealMundo * uEscala;
+          posTex.y += uTempoReal * uFluxo;
+          vec3 nTex = amostraTri(uDetalhe, posTex, nMundo).rgb * 2.0 - 1.0;
           vec3 eixo = abs(nMundo.y) > 0.92 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
           vec3 tangente = normalize(cross(eixo, nMundo));
           vec3 bitangente = cross(nMundo, tangente);
           vec3 perturbada = normalize(
             tangente * nTex.x * uNormalForca +
             bitangente * nTex.y * uNormalForca +
-            nMundo * max(nTex.z, 0.25));
+            nMundo * max(nTex.z, 0.22));
           normal = normalize((viewMatrix * vec4(perturbada, 0.0)).xyz);
         }`)
-      // 4) AO de contato perto do chao (indireto) — SSAO so no alto
+      // AO de contato perto do chão (SSAO só no alto)
       .replace("#include <aomap_fragment>", `#include <aomap_fragment>
         if (uAoChao > 0.0) {
           float ao = mix(1.0 - uAoChao * 0.55, 1.0,
@@ -318,7 +303,7 @@ export function melhorarMaterial(material) {
           reflectedLight.indirectDiffuse *= ao;
           reflectedLight.indirectSpecular *= ao;
         }`)
-      // 6) SSS falso de folha + 9) fresnel rim + 8) caustics
+      // SSS falso de folha + fresnel rim + caustics
       .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
         {
           vec3 nMundo = normalize(vRealNormal);
@@ -327,11 +312,11 @@ export function melhorarMaterial(material) {
             float contraLuz = pow(clamp(dot(-vista, uDirSolReal), 0.0, 1.0), 3.0);
             float wrap = clamp(dot(nMundo, uDirSolReal) * 0.5 + 0.5, 0.0, 1.0);
             totalEmissiveRadiance += diffuseColor.rgb * uCorSolReal *
-              contraLuz * wrap * uSss * 0.55;
+              contraLuz * wrap * uSss * 0.5;
           }
           if (uRim > 0.0) {
             float fresnel = pow(1.0 - clamp(dot(nMundo, vista), 0.0, 1.0), 3.0);
-            totalEmissiveRadiance += uCorSolReal * fresnel * uRim * 0.22;
+            totalEmissiveRadiance += uCorSolReal * fresnel * uRim * 0.2;
           }
           if (uCaustics > 0.0) {
             float padrao = caustica(vRealMundo.xz * 0.045, uTempoReal * 0.55);
@@ -342,20 +327,21 @@ export function melhorarMaterial(material) {
           }
         }`);
   };
-  // um programa so para todos os materiais melhorados (params via uniforms)
-  material.customProgramCacheKey = () => "realismo-v2";
+  material.customProgramCacheKey = () => "realismo-texturas-v3";
   material.needsUpdate = true;
   return true;
 }
 
-// Vidro da estufa/galeria: fresnel rim reforcado + brilho do entardecer
-// (o MeshPhysicalMaterial ja tem fresnel fisico; aqui soma o rim quente
-// que alimenta o bloom no alto e o glow barato no medio).
+// Vidro da estufa/galeria: sujeira/escorrido texturizado + fresnel rim
+// reforçado + brilho do entardecer (alimenta bloom/glow).
 export function melhorarVidro(material) {
   if (material.userData.realismo) return false;
   material.userData.realismo = true;
+  const uniformsPropios = {
+    uVidroTex: { value: texturaCanvas("vidro", "albedo") },
+  };
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, realismoUniforms);
+    Object.assign(shader.uniforms, uniformsPropios, realismoUniforms);
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>",
         "#include <common>\nvarying vec3 vRealMundo;\nvarying vec3 vRealNormal;")
@@ -364,11 +350,25 @@ export function melhorarVidro(material) {
         vRealNormal = normalize(mat3(modelMatrix) * objectNormal);`);
     shader.fragmentShader = shader.fragmentShader
       .replace("#include <common>", `#include <common>
+        uniform sampler2D uVidroTex;
         uniform float uTardeReal;
         uniform vec3 uDirSolReal;
         uniform vec3 uCorSolReal;
         varying vec3 vRealMundo;
         varying vec3 vRealNormal;`)
+      .replace("#include <color_fragment>", `#include <color_fragment>
+        {
+          vec3 nM = normalize(vRealNormal);
+          vec3 w = pow(abs(nM), vec3(4.0));
+          w /= max(w.x + w.y + w.z, 0.0001);
+          vec3 p = vRealMundo / 3.2;
+          vec4 sujeira = texture2D(uVidroTex, p.zy) * w.x
+                       + texture2D(uVidroTex, p.xz) * w.y
+                       + texture2D(uVidroTex, p.xy) * w.z;
+          diffuseColor.rgb = mix(diffuseColor.rgb, sujeira.rgb,
+                                 sujeira.a * 0.55);
+          diffuseColor.a = clamp(diffuseColor.a + sujeira.a * 0.22, 0.0, 0.92);
+        }`)
       .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
         {
           vec3 vista = normalize(cameraPosition - vRealMundo);
@@ -380,9 +380,53 @@ export function melhorarVidro(material) {
           totalEmissiveRadiance += vec3(1.0, 0.62, 0.28) * fresnel * uTardeReal * 0.35;
         }`);
   };
-  material.customProgramCacheKey = () => "realismo-vidro-v2";
+  material.customProgramCacheKey = () => "realismo-vidro-v3";
   material.needsUpdate = true;
   return true;
+}
+
+// Respingo da fonte: gotinhas em arcos sobre a bacia (textura de gota
+// radial), girando devagar no main. Some no reduced-motion via opacidade.
+export function criarRespingoFonte() {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 64;
+  const ctx = canvas.getContext("2d");
+  const g = ctx.createRadialGradient(32, 32, 1, 32, 32, 32);
+  g.addColorStop(0, "rgba(235,250,255,1)");
+  g.addColorStop(0.4, "rgba(190,230,242,0.55)");
+  g.addColorStop(1, "rgba(170,220,240,0)");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 64);
+  const total = 460;
+  const posicoes = new Float32Array(total * 3);
+  let semente = 424243;
+  const rand = () => {
+    semente = (semente * 1664525 + 1013904223) >>> 0;
+    return semente / 4294967296;
+  };
+  for (let i = 0; i < total; i++) {
+    const ang = rand() * Math.PI * 2;
+    const raio = 0.6 + Math.pow(rand(), 0.7) * 5.6;
+    const altura = 6.4 - raio * raio * 0.13 + (rand() - 0.5) * 0.9;
+    posicoes[i * 3] = Math.cos(ang) * raio;
+    posicoes[i * 3 + 1] = Math.max(1.1, altura);
+    posicoes[i * 3 + 2] = 40 + Math.sin(ang) * raio;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(posicoes, 3));
+  const material = new THREE.PointsMaterial({
+    map: new THREE.CanvasTexture(canvas),
+    size: 0.42,
+    transparent: true,
+    opacity: 0.55,
+    depthWrite: false,
+    sizeAttenuation: true,
+  });
+  const pontos = new THREE.Points(geo, material);
+  pontos.name = "Realismo_RespingoFonte";
+  pontos.frustumCulled = false;
+  pontos.renderOrder = 3;
+  return pontos;
 }
 
 // ------------------------------------------------- sombras de contato (blobs)

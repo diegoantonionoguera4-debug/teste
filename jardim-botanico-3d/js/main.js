@@ -5,6 +5,8 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import {
   realismoUniforms, melhorarMaterial, melhorarVidro,
   criarSombrasContato, criarGlowEntardecer, criarConesLuz,
+  configurarTexturas, prepararTodasTexturas, texturaNormalAgua,
+  criarRespingoFonte, estatisticasTexturas,
 } from "./realismo.js";
 
 // Cena montada no Blender (via MCP) e exportada em GLB com Draco.
@@ -29,6 +31,15 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.09; // ACES calibrado p/ nao lavar o verde
+
+// v3 texturas: camada inicial decide a resolucao gerada (baixo = metade)
+const parametros = new URLSearchParams(location.search);
+const nivelInicial = ["baixo", "medio", "alto"]
+  .indexOf(parametros.get("qualidade") || "");
+configurarTexturas({
+  qualidade: nivelInicial >= 0 ? nivelInicial : 1,
+  anisotropiaMax: renderer.capabilities.getMaxAnisotropy(),
+});
 
 const scene = new THREE.Scene();
 scene.fog = new THREE.FogExp2(0xcfe4ef, 0.00135);
@@ -128,6 +139,7 @@ const aguaUniforms = {
   corRasa: { value: new THREE.Color(0x63b8bd) },
   corCeu: { value: new THREE.Color(0xbfe0ee) },
   opacidade: { value: 0.86 },
+  normalAguaTex: { value: texturaNormalAgua() },
   dirSolAgua: realismoUniforms.uDirSolReal,
   corSolAgua: realismoUniforms.uCorSolReal,
   tardeAgua: realismoUniforms.uTardeReal,
@@ -148,6 +160,7 @@ const materialAgua = new THREE.ShaderMaterial({
     uniform vec3 corRasa;
     uniform vec3 corCeu;
     uniform float opacidade;
+    uniform sampler2D normalAguaTex;
     uniform vec3 dirSolAgua;
     uniform vec3 corSolAgua;
     uniform float tardeAgua;
@@ -169,27 +182,38 @@ const materialAgua = new THREE.ShaderMaterial({
     }
     void main() {
       vec2 p = vMundo.xz;
-      float onda = sin(p.x * 0.55 + tempo * 1.15) * 0.5
-                 + sin(p.y * 0.72 - tempo * 0.9) * 0.35
-                 + sin((p.x + p.y) * 0.32 + tempo * 0.55) * 0.45;
+      // normal map procedural em duas camadas rolando em sentidos opostos
+      vec3 n1 = texture2D(normalAguaTex,
+        p * 0.045 + vec2(tempo * 0.016, tempo * 0.010)).rgb * 2.0 - 1.0;
+      vec3 n2 = texture2D(normalAguaTex,
+        p * 0.115 + vec2(-tempo * 0.024, tempo * 0.017)).rgb * 2.0 - 1.0;
+      vec3 normalAgua = normalize(vec3(
+        (n1.x + n2.x) * 0.42, 1.0, (n1.y + n2.y) * 0.42));
       vec3 vista = normalize(cameraPosition - vMundo);
       float fresnel = pow(1.0 - max(vista.y, 0.0), 2.2);
-      vec3 cor = mix(corFunda, corRasa, 0.5 + onda * 0.28);
-      cor = mix(cor, corCeu, fresnel * 0.65);
-      float brilho = smoothstep(0.92, 1.0, sin(p.x * 2.4 + tempo * 2.0)
-                                              * sin(p.y * 2.1 - tempo * 1.6));
-      cor += brilho * 0.18;
-      // causticas procedurais + reflexo especular do sol (fresnel)
+      // profundidade falsa: meio fundo e escuro, margem rasa e clara
+      float d = length((p - vec2(66.0, 6.0)) / vec2(35.0, 23.0));
+      float rasa = smoothstep(0.12, 1.0, d);
+      vec3 cor = mix(corFunda, corRasa, rasa * 0.78 + n1.z * 0.1);
+      cor = mix(cor, corCeu, fresnel * 0.62);
+      // causticas + glint do sol sobre a normal texturizada
       float padrao = caustica(p * 0.045, tempo * 0.55);
-      cor += vec3(0.75, 0.95, 1.0) * padrao * 0.34 * (1.0 - tardeAgua * 0.7);
-      vec3 normalAgua = normalize(vec3(
-        sin(p.x * 0.9 + tempo * 1.3) * 0.08, 1.0,
-        cos(p.y * 0.8 - tempo * 1.1) * 0.08));
+      cor += vec3(0.75, 0.95, 1.0) * padrao * 0.3 * (1.0 - tardeAgua * 0.7);
       float glint = pow(clamp(dot(
-        reflect(-dirSolAgua, normalAgua), vista), 0.0, 1.0), 90.0);
-      cor += corSolAgua * glint * (0.55 + fresnel);
-      gl_FragColor = vec4(cor, opacidade);
-    }`,
+        reflect(-dirSolAgua, normalAgua), vista), 0.0, 1.0), 110.0);
+      cor += corSolAgua * glint * (0.7 + fresnel);
+      float brilho = smoothstep(0.86, 1.0, n2.z);
+      cor += brilho * 0.1;
+      // espuma onde a agua encosta na margem (faixa animada)
+      float faixa = smoothstep(0.88, 0.97, d) *
+                    (1.0 - smoothstep(0.97, 1.02, d));
+      float espuma = faixa * smoothstep(0.25, 0.8,
+        0.5 + 0.5 * sin(d * 95.0 - tempo * 2.1 + n1.x * 5.0));
+      cor = mix(cor, vec3(0.94, 0.98, 0.97), espuma * 0.75);
+      float alfa = opacidade * (1.0 - smoothstep(0.99, 1.03, d) * 0.55);
+      gl_FragColor = vec4(cor, alfa);
+    }
+  }`,
 });
 
 // ------------------------------------------------------------------- modelo
@@ -215,8 +239,18 @@ let materialLampada = null;
 
 loader.load(
   "./models/jardim-botanico.glb",
-  (gltf) => {
+  async (gltf) => {
     const modelo = gltf.scene;
+    // v3: texturas procedurais geradas em etapas, com progresso
+    try {
+      statusCarga.textContent = "gerando texturas (pedra, folhas, água…)";
+      await prepararTodasTexturas((fracao) => {
+        barraCarga.style.width = `${Math.round(fracao * 100)}%`;
+      });
+      aguaUniforms.normalAguaTex.value = texturaNormalAgua();
+    } catch (e) {
+      console.warn("texturas: geracao falhou, seguindo sem", e);
+    }
     modelo.traverse((obj) => {
       if (!obj.isMesh) return;
       const nome = obj.name || "";
@@ -226,7 +260,12 @@ loader.load(
       const ehTerreno = nome.startsWith("Terreno");
       if (ehAgua) { obj.material = materialAgua; obj.renderOrder = 2; }
       try {
-        if (!ehVidro && !ehAgua) melhorarMaterial(obj.material);
+        if (!ehVidro && !ehAgua) {
+          // clone por objeto: a variacao de textura depende do objeto
+          // (cachepo de ceramica, pedra do lago, placa, nenufar...)
+          obj.material = obj.material.clone();
+          melhorarMaterial(obj.material, nome);
+        }
       } catch (e) { console.warn("realismo: material sem melhoria", matNome, e); }
       if (ehVidro) {
         if (!materialVidroEstufa) {
@@ -308,6 +347,8 @@ const glowEntardecer = criarGlowEntardecer();
 scene.add(glowEntardecer);
 const conesLuz = criarConesLuz();
 scene.add(conesLuz);
+const respingoFonte = criarRespingoFonte();
+scene.add(respingoFonte);
 
 
 // ------------------------------------------------------------------- carpas
@@ -365,7 +406,6 @@ function animarCarpas(tempo) {
 // sob demanda. Sobe apos 2 janelas >= 55 fps; desce na hora se < 38;
 // cooldown de 6 s entre trocas para nao oscilar. ?qualidade=alto|medio|
 // baixo forca o nivel (teste); ?fps=1 mostra o medidor.
-const parametros = new URLSearchParams(location.search);
 const QUALIDADES = ["baixo", "medio", "alto"];
 const forcada = QUALIDADES.indexOf(parametros.get("qualidade") || "");
 let nivelQualidade = forcada >= 0 ? forcada : 1;
@@ -479,7 +519,8 @@ function vigiarFps(dt) {
     medidor.textContent =
       `${vigia.fps.toFixed(0)} fps · ${QUALIDADES[nivelQualidade]} · ` +
       `${renderer.info.render.calls} draws · ` +
-      `${(renderer.info.render.triangles / 1000).toFixed(0)}k tris`;
+      `${(renderer.info.render.triangles / 1000).toFixed(0)}k tris · ` +
+      `tex ${estatisticasTexturas().memoriaMB} MB`;
   }
   if (forcada >= 0 || vigia.cooldown > 0) return;
   if (vigia.fps < 38 && nivelQualidade > 0) {
@@ -701,6 +742,8 @@ function animar() {
     if (materialAguaFonte) {
       materialAguaFonte.opacity = 0.68 + Math.sin(tempo * 2.2) * 0.1;
     }
+    respingoFonte.rotation.y = tempo * 0.35;
+    respingoFonte.position.y = Math.sin(tempo * 2.6) * 0.14;
   }
   vigiarFps(dt);
 
