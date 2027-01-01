@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Jardim Botânico de Curitiba — passeio 3D</title>
+<meta name="description" content="Passeio 3D interativo pelo Jardim Botânico de Curitiba: jardim francês, estufa de vidro, lago das carpas e bosque de araucárias. Role para passear.">
+<meta name="theme-color" content="#14301f">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M50 88 V46 M50 46 C50 28 38 16 20 14 C22 34 34 46 50 46 C50 28 62 16 80 14 C78 34 66 46 50 46' stroke='%232e7d46' stroke-width='8' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Jardim Botânico de Curitiba — passeio 3D">
+<meta property="og:description" content="Role para passear em 3D pelo jardim francês, a estufa de vidro, o lago das carpas e o bosque de araucárias. Entrada gratuita, todos os dias das 6h às 19h30.">
+<meta property="og:image" content="./og-jardim-botanico.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="./style.css">
+<script type="importmap">
+{
+  "imports": {
+    "three": "./lib/three.module.min.js",
+    "three/addons/": "./lib/addons/"
+  }
+}
+</script>
+</head>
+<body>
+
+<canvas id="cena" aria-label="Modelo 3D estilizado do Jardim Botânico de Curitiba, com a estufa de vidro ao fundo do jardim francês"></canvas>
+
+<div id="veu"></div>
+
+<header id="topo">
+  <div class="marca">
+    <svg viewBox="0 0 100 100" aria-hidden="true"><path d="M50 88 V46 M50 46 C50 28 38 16 20 14 C22 34 34 46 50 46 C50 28 62 16 80 14 C78 34 66 46 50 46" stroke="currentColor" stroke-width="8" fill="none" stroke-linecap="round"/></svg>
+    <span>Jardim Botânico<em>Curitiba · PR</em></span>
+  </div>
+  <div class="acoes">
+    <button id="btn-hora" type="button" aria-pressed="false">
+      <span class="icone-sol" aria-hidden="true"></span><span id="btn-hora-texto">Entardecer</span>
+    </button>
+    <button id="btn-explorar" type="button" aria-pressed="false">Explorar livre</button>
+  </div>
+</header>
+
+<div id="progresso" aria-hidden="true"><span id="progresso-barra"></span></div>
+<nav id="pontos" aria-label="Etapas do passeio"></nav>
+
+<div id="carregando" role="status">
+  <div class="carregando-cartao">
+    <svg viewBox="0 0 100 100" aria-hidden="true"><path d="M50 88 V46 M50 46 C50 28 38 16 20 14 C22 34 34 46 50 46 C50 28 62 16 80 14 C78 34 66 46 50 46" stroke="currentColor" stroke-width="7" fill="none" stroke-linecap="round"/></svg>
+    <p>Plantando o jardim…</p>
+    <div class="trilho"><span id="carregando-barra"></span></div>
+    <small id="carregando-status">carregando o modelo 3D</small>
+  </div>
+</div>
+
+<main id="passeio">
+  <section class="etapa etapa-hero" data-etapa="0">
+    <div class="painel painel-hero">
+      <p class="olho">Curitiba · Paraná · desde 1991</p>
+      <h1>Jardim<br>Botânico</h1>
+      <p class="lede">Um passeio em 3D pelo cartão-postal mais verde da cidade:
+        o jardim francês, a estufa de vidro, o lago das carpas e o bosque
+        de araucárias.</p>
+      <p class="dica-scroll"><span aria-hidden="true">↓</span> Role para passear</p>
+    </div>
+  </section>
+
+  <section class="etapa" data-etapa="1">
+    <div class="painel">
+      <p class="olho">O jardim francês</p>
+      <h2>Geometria em flores</h2>
+      <p>Em frente à estufa, os canteiros geométricos em estilo francês
+        replicam seis vezes o traçado da bandeira de Curitiba, entre
+        chafarizes e alamedas. No centro, a fonte guarda uma réplica da
+        estátua <em>Amor Materno</em>.</p>
+    </div>
+  </section>
+
+  <section class="etapa" data-etapa="2">
+    <div class="painel">
+      <p class="olho">A estufa</p>
+      <h2>Vidro, ferro e Mata Atlântica</h2>
+      <p>São 458&nbsp;m² e 18 metros de altura em ferro e cerca de
+        3.800 peças de vidro, em três abóbadas. Lá dentro, a flora da
+        Mata Atlântica vive protegida — e à noite a estufa acesa vira o
+        símbolo da cidade. Experimente o botão <strong>Entardecer</strong>.</p>
+    </div>
+  </section>
+
+  <section class="etapa" data-etapa="3">
+    <div class="painel">
+      <p class="olho">O lago</p>
+      <h2>Carpas e pista de caminhada</h2>
+      <p>Os lagos com carpas são contornados pela pista de caminhada,
+        cercados de verde por todos os lados. É o trecho mais calmo do
+        passeio — e o preferido de quem vem só para respirar.</p>
+    </div>
+  </section>
+
+  <section class="etapa" data-etapa="4">
+    <div class="painel">
+      <p class="olho">Bosque, galeria e sentidos</p>
+      <h2>278 mil metros quadrados de verde</h2>
+      <p>O bosque de preservação tem cerca de 66.000&nbsp;m² com araucárias
+        e nascentes. Completam o parque a Galeria das Quatro Estações, o
+        Jardim das Sensações — 200 metros, mais de 70 espécies e placas
+        em braile — e o Museu Botânico, com seu herbário.</p>
+    </div>
+  </section>
+
+  <section class="etapa" data-etapa="5">
+    <div class="painel painel-visita">
+      <p class="olho">Para visitar de verdade</p>
+      <h2>Entrada gratuita, todos os dias</h2>
+      <ul class="fatos">
+        <li><strong>Onde</strong> Rua Engenheiro Ostoja Roguski, 350 — Curitiba</li>
+        <li><strong>Quando</strong> Todos os dias, das 6h às 19h30</li>
+        <li><strong>Quanto</strong> Entrada gratuita</li>
+        <li><strong>Desde</strong> Inaugurado em 5 de outubro de 1991</li>
+      </ul>
+      <p class="nota">Modelo 3D estilizado, feito em Blender + Three.js.
+        As proporções são uma aproximação artística do lugar real.</p>
+      <button id="btn-voltar" type="button">Voltar ao início do passeio</button>
+    </div>
+  </section>
+</main>
+
+<div id="modo-livre" hidden>
+  <p>Arraste para girar · pinçe ou role para aproximar</p>
+  <button id="btn-passeio" type="button">Voltar ao passeio</button>
+</div>
+
+<noscript><p class="sem-js">Este passeio precisa de JavaScript e WebGL.
+  O Jardim Botânico de Curitiba fica na Rua Engenheiro Ostoja Roguski, 350,
+  aberto todos os dias das 6h às 19h30, com entrada gratuita.</p></noscript>
+
+<script type="module" src="./js/main.js"></script>
+</body>
+</html>
