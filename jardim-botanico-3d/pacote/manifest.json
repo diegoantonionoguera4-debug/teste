@@ -1,0 +1,123 @@
+{
+ "versao": "pacote-v1",
+ "totalBytes": 3528006,
+ "arquivos": [
+  {
+   "caminho": "detalhe.glb",
+   "bytes": 293510
+  },
+  {
+   "caminho": "texturas/aguaNormal-albedo.webp",
+   "bytes": 25800
+  },
+  {
+   "caminho": "texturas/aguaNormal-detalhe.webp",
+   "bytes": 84848
+  },
+  {
+   "caminho": "texturas/araucariaCopa-albedo.webp",
+   "bytes": 92780
+  },
+  {
+   "caminho": "texturas/araucariaCopa-detalhe.webp",
+   "bytes": 197978
+  },
+  {
+   "caminho": "texturas/buxo-albedo.webp",
+   "bytes": 55076
+  },
+  {
+   "caminho": "texturas/buxo-detalhe.webp",
+   "bytes": 60820
+  },
+  {
+   "caminho": "texturas/casca-albedo.webp",
+   "bytes": 63704
+  },
+  {
+   "caminho": "texturas/casca-detalhe.webp",
+   "bytes": 153330
+  },
+  {
+   "caminho": "texturas/concreto-albedo.webp",
+   "bytes": 42774
+  },
+  {
+   "caminho": "texturas/concreto-detalhe.webp",
+   "bytes": 68712
+  },
+  {
+   "caminho": "texturas/copa-albedo.webp",
+   "bytes": 114084
+  },
+  {
+   "caminho": "texturas/copa-detalhe.webp",
+   "bytes": 206558
+  },
+  {
+   "caminho": "texturas/flor-albedo.webp",
+   "bytes": 110282
+  },
+  {
+   "caminho": "texturas/flor-detalhe.webp",
+   "bytes": 122766
+  },
+  {
+   "caminho": "texturas/folhaLarga-albedo.webp",
+   "bytes": 48762
+  },
+  {
+   "caminho": "texturas/folhaLarga-detalhe.webp",
+   "bytes": 88814
+  },
+  {
+   "caminho": "texturas/grama-albedo.webp",
+   "bytes": 175820
+  },
+  {
+   "caminho": "texturas/grama-detalhe.webp",
+   "bytes": 213592
+  },
+  {
+   "caminho": "texturas/madeira-albedo.webp",
+   "bytes": 26702
+  },
+  {
+   "caminho": "texturas/madeira-detalhe.webp",
+   "bytes": 79142
+  },
+  {
+   "caminho": "texturas/pedraBloco-albedo.webp",
+   "bytes": 104910
+  },
+  {
+   "caminho": "texturas/pedraBloco-detalhe.webp",
+   "bytes": 219864
+  },
+  {
+   "caminho": "texturas/rocha-albedo.webp",
+   "bytes": 105238
+  },
+  {
+   "caminho": "texturas/rocha-detalhe.webp",
+   "bytes": 229888
+  },
+  {
+   "caminho": "texturas/saibro-albedo.webp",
+   "bytes": 181550
+  },
+  {
+   "caminho": "texturas/saibro-detalhe.webp",
+   "bytes": 323674
+  },
+  {
+   "caminho": "texturas/vidro-albedo.webp",
+   "bytes": 17852
+  },
+  {
+   "caminho": "texturas/vidro-detalhe.webp",
+   "bytes": 19176
+  }
+ ],
+ "descricao": "Texturas HD 2x (14 tipos), mata e flores densas, nervuras densas da estufa (Sculta)"
+}
