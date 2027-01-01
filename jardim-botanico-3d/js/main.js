@@ -2,6 +2,10 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import {
+  realismoUniforms, melhorarMaterial, melhorarVidro,
+  criarSombrasContato, criarGlowEntardecer, criarConesLuz,
+} from "./realismo.js";
 
 // Cena montada no Blender (via MCP) e exportada em GLB com Draco.
 // Coordenadas glTF: x = leste, y = altura, z = sul (entrada em z positivo).
@@ -24,7 +28,7 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, ehCelular ? 1.75 : 2));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.06;
+renderer.toneMappingExposure = 1.09; // ACES calibrado p/ nao lavar o verde
 
 const scene = new THREE.Scene();
 scene.fog = new THREE.FogExp2(0xcfe4ef, 0.00135);
@@ -105,6 +109,7 @@ sol.shadow.camera.near = 20;
 sol.shadow.camera.far = 420;
 sol.shadow.bias = -0.0006;
 sol.shadow.normalBias = 0.6;
+sol.shadow.radius = 4; // suaviza onde o PCFSoft aceita
 scene.add(sol);
 scene.add(sol.target);
 
@@ -123,6 +128,9 @@ const aguaUniforms = {
   corRasa: { value: new THREE.Color(0x63b8bd) },
   corCeu: { value: new THREE.Color(0xbfe0ee) },
   opacidade: { value: 0.86 },
+  dirSolAgua: realismoUniforms.uDirSolReal,
+  corSolAgua: realismoUniforms.uCorSolReal,
+  tardeAgua: realismoUniforms.uTardeReal,
 };
 const materialAgua = new THREE.ShaderMaterial({
   transparent: true,
@@ -140,7 +148,25 @@ const materialAgua = new THREE.ShaderMaterial({
     uniform vec3 corRasa;
     uniform vec3 corCeu;
     uniform float opacidade;
+    uniform vec3 dirSolAgua;
+    uniform vec3 corSolAgua;
+    uniform float tardeAgua;
     varying vec3 vMundo;
+    float caustica(vec2 uv, float tempo) {
+      vec2 p = mod(uv * 6.28318, 6.28318) - 250.0;
+      vec2 i = p;
+      float c = 1.0;
+      float inten = 0.005;
+      for (int n = 0; n < 4; n++) {
+        float t = tempo * (1.0 - (3.5 / float(n + 1)));
+        i = p + vec2(cos(t - i.x) + sin(t + i.y), sin(t - i.y) + cos(t + i.x));
+        c += 1.0 / length(vec2(p.x / (sin(i.x + t) / inten),
+                               p.y / (cos(i.y + t) / inten)));
+      }
+      c /= 4.0;
+      c = 1.17 - pow(c, 1.4);
+      return pow(abs(c), 7.0);
+    }
     void main() {
       vec2 p = vMundo.xz;
       float onda = sin(p.x * 0.55 + tempo * 1.15) * 0.5
@@ -153,6 +179,15 @@ const materialAgua = new THREE.ShaderMaterial({
       float brilho = smoothstep(0.92, 1.0, sin(p.x * 2.4 + tempo * 2.0)
                                               * sin(p.y * 2.1 - tempo * 1.6));
       cor += brilho * 0.18;
+      // causticas procedurais + reflexo especular do sol (fresnel)
+      float padrao = caustica(p * 0.045, tempo * 0.55);
+      cor += vec3(0.75, 0.95, 1.0) * padrao * 0.34 * (1.0 - tardeAgua * 0.7);
+      vec3 normalAgua = normalize(vec3(
+        sin(p.x * 0.9 + tempo * 1.3) * 0.08, 1.0,
+        cos(p.y * 0.8 - tempo * 1.1) * 0.08));
+      float glint = pow(clamp(dot(
+        reflect(-dirSolAgua, normalAgua), vista), 0.0, 1.0), 90.0);
+      cor += corSolAgua * glint * (0.55 + fresnel);
       gl_FragColor = vec4(cor, opacidade);
     }`,
 });
@@ -189,7 +224,10 @@ loader.load(
       const ehVidro = matNome === "Vidro";
       const ehAgua = nome === "Lago_Agua";
       const ehTerreno = nome.startsWith("Terreno");
-      if (ehAgua) obj.material = materialAgua;
+      if (ehAgua) { obj.material = materialAgua; obj.renderOrder = 2; }
+      try {
+        if (!ehVidro && !ehAgua) melhorarMaterial(obj.material);
+      } catch (e) { console.warn("realismo: material sem melhoria", matNome, e); }
       if (ehVidro) {
         if (!materialVidroEstufa) {
           materialVidroEstufa = new THREE.MeshPhysicalMaterial({
@@ -209,6 +247,7 @@ loader.load(
         }
         obj.material = materialVidroEstufa;
         obj.renderOrder = 3;
+        try { melhorarVidro(materialVidroEstufa); } catch (e) { console.warn(e); }
       }
       if (matNome === "Lampada") materialLampada = obj.material;
       if (nome === "Fonte_Jatos") {
@@ -262,6 +301,14 @@ function criarPolen() {
 }
 const polen = criarPolen();
 
+// v2 realismo: sombras de contato, glow e cones do entardecer
+const sombrasContato = criarSombrasContato();
+scene.add(sombrasContato);
+const glowEntardecer = criarGlowEntardecer();
+scene.add(glowEntardecer);
+const conesLuz = criarConesLuz();
+scene.add(conesLuz);
+
 
 // ------------------------------------------------------------------- carpas
 // Carpas que nadam de verdade sob a superficie do lago (o GLB traz as
@@ -309,27 +356,146 @@ function animarCarpas(tempo) {
   }
 }
 
-// ------------------------------------------------------- qualidade adaptativa
-// Se o fps cair, degrada gracioso: pixelRatio -> sombras -> polen.
-const qualidade = { nivel: 0, quadros: 0, tempoAcumulado: 0 };
-function vigiarFps(dt) {
-  qualidade.quadros++;
-  qualidade.tempoAcumulado += dt;
-  if (qualidade.tempoAcumulado < 2.5) return;
-  const fps = qualidade.quadros / qualidade.tempoAcumulado;
-  qualidade.quadros = 0;
-  qualidade.tempoAcumulado = 0;
-  if (fps >= 42 || qualidade.nivel >= 3) return;
-  qualidade.nivel++;
-  if (qualidade.nivel === 1) {
+// ------------------------------------------------------- qualidade em camadas
+// baixo: base da v1 + realismo de shader (noise/normal/roughness/SSS/
+// caustics/fresnel/AO de contato), pixelRatio e sombra menores.
+// medio: idem com resolucao cheia + glow/cones do entardecer.
+// alto (so com fps sobrando, medido): + reflexo planar no lago (512),
+// SSAO de dia e bloom no entardecer, via addons oficiais carregados
+// sob demanda. Sobe apos 2 janelas >= 55 fps; desce na hora se < 38;
+// cooldown de 6 s entre trocas para nao oscilar. ?qualidade=alto|medio|
+// baixo forca o nivel (teste); ?fps=1 mostra o medidor.
+const parametros = new URLSearchParams(location.search);
+const QUALIDADES = ["baixo", "medio", "alto"];
+const forcada = QUALIDADES.indexOf(parametros.get("qualidade") || "");
+let nivelQualidade = forcada >= 0 ? forcada : 1;
+let altoIndisponivel = false;
+let compositor = null;
+let passeBloom = null;
+let passeSsao = null;
+let reflexoLago = null;
+let preparandoAlto = null;
+
+const medidor = parametros.has("fps") ? document.createElement("div") : null;
+if (medidor) {
+  medidor.id = "medidor-fps";
+  medidor.setAttribute("aria-hidden", "true");
+  document.body.appendChild(medidor);
+}
+
+async function prepararAlto() {
+  if (compositor || altoIndisponivel) return;
+  if (preparandoAlto) return preparandoAlto;
+  preparandoAlto = (async () => {
+    try {
+      const [
+        { EffectComposer }, { RenderPass }, { SSAOPass },
+        { UnrealBloomPass }, { OutputPass }, { Reflector },
+      ] = await Promise.all([
+        import("three/addons/postprocessing/EffectComposer.js"),
+        import("three/addons/postprocessing/RenderPass.js"),
+        import("three/addons/postprocessing/SSAOPass.js"),
+        import("three/addons/postprocessing/UnrealBloomPass.js"),
+        import("three/addons/postprocessing/OutputPass.js"),
+        import("three/addons/objects/Reflector.js"),
+      ]);
+      compositor = new EffectComposer(renderer);
+      compositor.addPass(new RenderPass(scene, camera));
+      passeSsao = new SSAOPass(scene, camera, innerWidth, innerHeight);
+      passeSsao.kernelRadius = 2.6;      // metros (cena em escala real)
+      passeSsao.minDistance = 0.0006;
+      passeSsao.maxDistance = 0.02;
+      compositor.addPass(passeSsao);
+      passeBloom = new UnrealBloomPass(
+        new THREE.Vector2(innerWidth, innerHeight), 0.55, 0.65, 0.82);
+      passeBloom.enabled = false; // so entardecer (ver aplicarHora)
+      compositor.addPass(passeBloom);
+      compositor.addPass(new OutputPass());
+      // reflexo planar do lago sob a superficie translucida
+      reflexoLago = new Reflector(new THREE.CircleGeometry(1, 48), {
+        clipBias: 0.003,
+        textureWidth: 512,
+        textureHeight: 512,
+        color: 0xaec6c0,
+      });
+      reflexoLago.rotation.x = -Math.PI / 2;
+      reflexoLago.scale.set(35, 23, 1);
+      reflexoLago.position.set(66, 0.1, 6);
+      reflexoLago.visible = false;
+      scene.add(reflexoLago);
+      aplicarQualidade(nivelQualidade);
+    } catch (erro) {
+      console.warn("realismo: nivel alto indisponivel, ficando no medio", erro);
+      altoIndisponivel = true;
+      compositor = null;
+      if (nivelQualidade > 1) aplicarQualidade(1);
+    }
+  })();
+  return preparandoAlto;
+}
+
+function aplicarQualidade(nivel) {
+  nivelQualidade = THREE.MathUtils.clamp(nivel, 0, 2);
+  const nome = QUALIDADES[nivelQualidade];
+  console.info(`[jardim] qualidade: ${nome}`);
+  if (nivelQualidade === 0) {
     renderer.setPixelRatio(Math.min(devicePixelRatio, 1.25));
-  } else if (qualidade.nivel === 2) {
-    sol.castShadow = false;
-  } else {
+    definirSombra(1024);
     polen.visible = false;
-    renderer.setPixelRatio(1);
+  } else if (nivelQualidade === 1) {
+    renderer.setPixelRatio(Math.min(devicePixelRatio, ehCelular ? 1.75 : 2));
+    definirSombra(ehCelular ? 1024 : 2048);
+    polen.visible = true;
+  } else {
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    definirSombra(2048);
+    polen.visible = true;
+    prepararAlto();
   }
+  const altoPronto = nivelQualidade === 2 && compositor;
+  if (reflexoLago) reflexoLago.visible = !!altoPronto;
+  aguaUniforms.opacidade.value = altoPronto ? 0.6 : 0.86;
+  glowEntardecer.visible = nivelQualidade > 0;
+  conesLuz.visible = nivelQualidade > 0;
   redimensionar();
+}
+
+function definirSombra(tamanho) {
+  if (sol.shadow.mapSize.x === tamanho) return;
+  sol.shadow.mapSize.set(tamanho, tamanho);
+  if (sol.shadow.map) { sol.shadow.map.dispose(); sol.shadow.map = null; }
+}
+
+const vigia = { quadros: 0, acumulado: 0, janelasBoas: 0, cooldown: 0, fps: 0 };
+function vigiarFps(dt) {
+  vigia.quadros++;
+  vigia.acumulado += dt;
+  vigia.cooldown = Math.max(0, vigia.cooldown - dt);
+  if (vigia.acumulado < 2.5) return;
+  vigia.fps = vigia.quadros / vigia.acumulado;
+  vigia.quadros = 0;
+  vigia.acumulado = 0;
+  if (medidor) {
+    medidor.textContent =
+      `${vigia.fps.toFixed(0)} fps · ${QUALIDADES[nivelQualidade]} · ` +
+      `${renderer.info.render.calls} draws · ` +
+      `${(renderer.info.render.triangles / 1000).toFixed(0)}k tris`;
+  }
+  if (forcada >= 0 || vigia.cooldown > 0) return;
+  if (vigia.fps < 38 && nivelQualidade > 0) {
+    vigia.janelasBoas = 0;
+    vigia.cooldown = 6;
+    aplicarQualidade(nivelQualidade - 1);
+  } else if (vigia.fps >= 55 && nivelQualidade < 2 && !altoIndisponivel) {
+    vigia.janelasBoas++;
+    if (vigia.janelasBoas >= 2) {
+      vigia.janelasBoas = 0;
+      vigia.cooldown = 6;
+      aplicarQualidade(nivelQualidade + 1);
+    }
+  } else {
+    vigia.janelasBoas = 0;
+  }
 }
 
 // ------------------------------------------------------------------- passeio
@@ -440,7 +606,7 @@ const DIA = {
   topo: new THREE.Color(0x4f96d8), horizonte: new THREE.Color(0xd9ecf5),
   corSolCeu: new THREE.Color(0xfff3d0),
   neblina: new THREE.Color(0xcfe4ef), neblinaDens: 0.00135,
-  aguaCeu: new THREE.Color(0xbfe0ee), exposicao: 1.06,
+  aguaCeu: new THREE.Color(0xbfe0ee), exposicao: 1.09,
 };
 const TARDE = {
   solCor: new THREE.Color(0xff9a4d), solForca: 2.0,
@@ -450,7 +616,7 @@ const TARDE = {
   topo: new THREE.Color(0x35477e), horizonte: new THREE.Color(0xf2a65e),
   corSolCeu: new THREE.Color(0xffb066),
   neblina: new THREE.Color(0xd99a72), neblinaDens: 0.0017,
-  aguaCeu: new THREE.Color(0xf0b183), exposicao: 1.0,
+  aguaCeu: new THREE.Color(0xf0b183), exposicao: 1.03,
 };
 let tardeAlvo = 0;
 let tardeAtual = 0;
@@ -474,7 +640,18 @@ function aplicarHora(t) {
   luzEstufa.intensity = t * 2600;
   scene.environmentIntensity = THREE.MathUtils.lerp(0.5, 0.22, t);
   if (materialVidroEstufa) materialVidroEstufa.emissiveIntensity = t * 0.55;
-  if (materialLampada) materialLampada.emissiveIntensity = 0.35 + t * 2.4;
+  if (materialLampada) materialLampada.emissiveIntensity = 0.35 + t * 3.1;
+  // v2: uniforms compartilhados dos shaders de realismo
+  realismoUniforms.uTardeReal.value = t;
+  realismoUniforms.uDirSolReal.value.copy(sol.position).normalize();
+  realismoUniforms.uCorSolReal.value.copy(sol.color);
+  glowEntardecer.userData.matPontos.opacity = t * 0.85;
+  glowEntardecer.userData.matEstufa.opacity = t * 0.32;
+  conesLuz.material.uniforms.uForca.value = t;
+  sombrasContato.userData.material.opacity = 0.34 - t * 0.14;
+  // alto: SSAO de dia, bloom no entardecer (nunca os dois: custo + cones)
+  if (passeBloom) passeBloom.enabled = t > 0.03;
+  if (passeSsao) passeSsao.enabled = t <= 0.03;
 }
 aplicarHora(0);
 
@@ -496,9 +673,14 @@ function redimensionar() {
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
+  if (compositor) {
+    compositor.setPixelRatio(renderer.getPixelRatio());
+    compositor.setSize(innerWidth, innerHeight);
+  }
 }
 addEventListener("resize", redimensionar);
 redimensionar();
+aplicarQualidade(nivelQualidade);
 
 const relogio = new THREE.Clock();
 let progressoSuave = 0;
@@ -510,6 +692,7 @@ function animar() {
 
   if (!reduzMovimento) {
     aguaUniforms.tempo.value = tempo;
+    realismoUniforms.uTempoReal.value = tempo;
     animarCarpas(tempo);
     if (jatosFonte) {
       // so a altura pulsa: escalar x/z deslocaria a fonte da praca
@@ -557,7 +740,11 @@ function animar() {
     polen.position.x = Math.sin(tempo * 0.07) * 2.4;
   }
 
-  renderer.render(scene, camera);
+  if (nivelQualidade === 2 && compositor) {
+    compositor.render();
+  } else {
+    renderer.render(scene, camera);
+  }
 }
 animar();
 
